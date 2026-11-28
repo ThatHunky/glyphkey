@@ -1,0 +1,73 @@
+<!--
+  Glyphkey installer. Build with installer/build.ps1, which builds one MSI per language.
+  Text the installer shows comes from the WixUI dialogs (translated by WiX) and installer/loc/*.wxl.
+-->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
+     xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui"
+     xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util">
+
+  <Package Name="Glyphkey"
+           Manufacturer="ThatHunky"
+           Version="$(Version)"
+           Language="!(loc.Lcid)"
+           UpgradeCode="D6FAC0B4-5852-44D3-BA64-409F4CE1820C"
+           Scope="perMachine"
+           Compressed="yes">
+
+    <!-- Installing a newer version replaces the old one; installing an older one is refused. -->
+    <MajorUpgrade DowngradeErrorMessage="!(loc.Downgrade)" />
+    <MediaTemplate EmbedCab="yes" />
+
+    <Icon Id="glyphkey.ico" SourceFile="$(ProjectDir)assets\glyphkey.ico" />
+    <Property Id="ARPPRODUCTICON" Value="glyphkey.ico" />
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="Glyphkey" />
+    </StandardDirectory>
+
+    <Feature Id="Main">
+      <Component Directory="INSTALLFOLDER">
+        <File Id="GlyphkeyExe" Source="$(ProjectDir)target\release\glyphkey.exe" KeyPath="yes" />
+      </Component>
+      <!-- Shortcuts need a registry key path of their own (ICE43/ICE57). -->
+      <Component Directory="ProgramMenuFolder">
+        <Shortcut Id="StartMenuShortcut" Name="Glyphkey" Description="!(loc.ShortcutDescription)"
+                  Target="[#GlyphkeyExe]" WorkingDirectory="INSTALLFOLDER" Icon="glyphkey.ico" />
+        <RegistryValue Root="HKCU" Key="Software\Glyphkey" Name="StartMenuShortcut" Type="integer" Value="1" KeyPath="yes" />
+        <RemoveRegistryKey Root="HKCU" Key="Software\Glyphkey" Action="removeOnUninstall" />
+      </Component>
+      <Component Directory="INSTALLFOLDER">
+        <File Source="$(ProjectDir)docs\tutorial.html" KeyPath="yes" />
+      </Component>
+    </Feature>
+
+    <!-- The app stops when it gets WM_CLOSE, so upgrades and uninstall can replace the exe. -->
+    <util:CloseApplication Id="CloseGlyphkey" Target="glyphkey.exe" CloseMessage="yes" RebootPrompt="no" />
+
+    <!-- A real uninstall (not an upgrade) also removes the "Start with Windows" entry the app may
+         have added for this user. Runs the app itself, as the user, before its files are removed. -->
+    <CustomAction Id="RemoveAutostart" FileRef="GlyphkeyExe" ExeCommand="--remove-autostart"
+                  Execute="deferred" Impersonate="yes" Return="ignore" />
+    <InstallExecuteSequence>
+      <Custom Action="RemoveAutostart" Before="RemoveFiles"
+              Condition="REMOVE~=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+    </InstallExecuteSequence>
+
+    <!-- UI: Welcome, choose the folder, install, finish (with "Launch Glyphkey"). No license page. -->
+    <ui:WixUI Id="WixUI_InstallDir" InstallDirectory="INSTALLFOLDER" />
+    <WixVariable Id="WixUIBannerBmp" Value="$(ProjectDir)assets\installer-banner.bmp" />
+    <WixVariable Id="WixUIDialogBmp" Value="$(ProjectDir)assets\installer-dialog.bmp" />
+
+    <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOXTEXT" Value="!(loc.LaunchApp)" />
+    <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOX" Value="1" />
+    <CustomAction Id="LaunchGlyphkey" Directory="INSTALLFOLDER" ExeCommand="&quot;[INSTALLFOLDER]glyphkey.exe&quot;"
+                  Return="asyncNoWait" Impersonate="yes" />
+
+    <UI>
+      <Publish Dialog="WelcomeDlg" Control="Next" Event="NewDialog" Value="InstallDirDlg" Order="2" />
+      <Publish Dialog="InstallDirDlg" Control="Back" Event="NewDialog" Value="WelcomeDlg" Order="2" />
+      <Publish Dialog="ExitDialog" Control="Finish" Event="DoAction" Value="LaunchGlyphkey"
+               Condition="WIXUI_EXITDIALOGOPTIONALCHECKBOX = 1 AND NOT Installed" />
+    </UI>
+  </Package>
+</Wix>

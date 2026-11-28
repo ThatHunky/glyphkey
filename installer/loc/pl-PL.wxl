@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<WixLocalization xmlns="http://wixtoolset.org/schemas/v4/wxl" Culture="pl-PL" Codepage="1250">
+  <String Id="Lcid" Value="1045" />
+  <String Id="Downgrade" Value="Nowsza wersja Glyphkey jest już zainstalowana." />
+  <String Id="LaunchApp" Value="Uruchom Glyphkey" />
+  <String Id="ShortcutDescription" Value="Skróty klawiszowe, które wpisują znaki, zmieniają klawisze i wysyłają kombinacje" />
+</WixLocalization>

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<WixLocalization xmlns="http://wixtoolset.org/schemas/v4/wxl" Culture="uk-UA" Codepage="1251">
+  <String Id="Lcid" Value="1058" />
+  <String Id="Downgrade" Value="Вже встановлена новіша версія Glyphkey." />
+  <String Id="LaunchApp" Value="Запустити Glyphkey" />
+  <String Id="ShortcutDescription" Value="Комбінації клавіш, які друкують символи, перепризначають клавіші й надсилають комбінації" />
+</WixLocalization>

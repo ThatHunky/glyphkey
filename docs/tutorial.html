@@ -1,0 +1,397 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Glyphkey</title>
+<style>
+  :root {
+    --bg: #f6f6f4; --card: #ffffff; --text: #1d2026; --muted: #5d6470;
+    --line: #e2e2dd; --accent: #a87f00; --key: #343944; --code-bg: #f0efe9;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #16181d; --card: #1e2128; --text: #e7e9ee; --muted: #9aa1ad;
+      --line: #2c3039; --accent: #f5c400; --code-bg: #262a33;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.6 "Segoe UI", system-ui, sans-serif; }
+  main { max-width: 760px; margin: 0 auto; padding: 40px 16px 64px; }
+  header { display: flex; align-items: center; gap: 16px; margin-bottom: 8px; flex-wrap: wrap; }
+  header img { width: 56px; height: 56px; }
+  h1 { font-size: 30px; margin: 0; flex: 1; }
+  select {
+    font: 14px "Segoe UI", system-ui, sans-serif; color: var(--text); background: var(--card);
+    border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px;
+  }
+  .lead { color: var(--muted); margin: 0 0 32px; }
+  h2 { font-size: 20px; margin: 4px 0 8px; }
+  section { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 4px 22px 18px; margin: 16px 0; }
+  .step { color: var(--accent); font-weight: 600; font-size: 13px; letter-spacing: .04em; text-transform: uppercase; margin-top: 18px; }
+  kbd {
+    display: inline-block; min-width: 26px; padding: 1px 8px; border-radius: 6px;
+    background: var(--key); color: #fff; border-bottom: 3px solid #22262e;
+    font: 600 14px/1.5 "Segoe UI", system-ui, sans-serif; text-align: center; white-space: nowrap;
+  }
+  code, pre { font-family: "Cascadia Mono", Consolas, monospace; font-size: 14px; }
+  code { background: var(--code-bg); padding: 1px 5px; border-radius: 4px; }
+  pre { background: var(--code-bg); padding: 14px 16px; border-radius: 8px; overflow-x: auto; line-height: 1.5; }
+  pre code { background: none; padding: 0; }
+  table { border-collapse: collapse; width: 100%; margin: 8px 0; }
+  td { padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  td:first-child { white-space: nowrap; width: 1%; }
+  .big { font-size: 22px; }
+  .note { color: var(--muted); font-size: 14px; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <img alt="" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect x='4' y='6' width='92' height='90' rx='20' fill='%23343944'/%3E%3Crect x='14' y='10' width='72' height='68' rx='14' fill='%236c7484'/%3E%3Crect x='32' y='40' width='36' height='10' rx='5' fill='%23f5c400'/%3E%3C/svg%3E">
+    <h1>Glyphkey</h1>
+    <select id="lang" aria-label="Language"></select>
+  </header>
+  <p class="lead" id="lead"></p>
+  <div id="content"></div>
+</main>
+
+<script>
+// Each language gives its words; the page structure, key caps and config snippets are shared.
+// Menu item names must match src/i18n.rs, so the guide names what the tray actually shows.
+const K = (s) => `<kbd>${s}</kbd>`;
+const C = (s) => `<code>${s}</code>`;
+const BIG = (s) => `<span class="big">${s}</span>`;
+const RALT = K("RAlt"), SHIFT = K("Shift");
+
+const LANGS = {
+  uk: {
+    name: "Українська",
+    title: "Glyphkey: як користуватись",
+    lead: "Короткий гайд, як цим користуватись. Хвилин на 5)",
+    step: (n) => `Крок ${n}`, bonus: "Бонус", trouble: "Якщо щось не так",
+    s1h: "Перевір, що він працює",
+    s1: [
+      `Внизу справа в треї має бути іконка з клавішею. Якщо не видно, вона може ховатись під стрілочкою ${K("^")}`,
+      `Відкрий будь-який текст, хоч Блокнот, і натисни ${K("Right Alt")} + ${K("-")}. Має надрукуватись ${BIG("—")}`,
+      "Якщо надрукувалось, все норм, він вже працює",
+    ],
+    s2h: "Що вже налаштовано",
+    shortcuts: ["довге тире", "коротке тире", "апостроф", "лапки, курсор стає між ними"],
+    s2note: "Працює в будь-якій розкладці, бо дивиться на фізичні клавіші, а не на букви",
+    s3h: "Додай свою комбінацію",
+    s3a: (edit) => `Клікни по іконці в треї і вибери <b>${edit}</b>. Відкриється файл з налаштуваннями`,
+    s3b: `Допиши в кінець, наприклад, три крапки на ${RALT} + ${K(".")}:`,
+    s3c: "Збережи файл. Через секунду вилізе сповіщення, що комбінації оновились, і можна пробувати, перезапускати нічого не треба",
+    s3note: "Якщо десь помилка, сповіщення скаже, що не так, а старі комбінації просто працюватимуть далі",
+    s4h: "Що ще вміє",
+    s4a: `Дій всього три. ${C("text")} друкує текст, ${C("key")} робить з однієї клавіші іншу, ${C("combo")} надсилає комбінацію`,
+    s4code: { snippet: "цілий шаблон, \\n це Enter", caps: "CapsLock як Esc", shot: "скріншот на F13", text: "Дякую!\\nГарного дня)" },
+    s4b: `Модифікатори: ${C("Ctrl")} ${C("Alt")} ${C("Shift")} ${C("Win")}, або з конкретного боку, типу ${C("RAlt")} чи ${C("LCtrl")}. Повний список клавіш є прямо в коментарях конфігу`,
+    s4note: `Комбінація спрацьовує тільки з тими модифікаторами, що в ній є. Тобто ${C("RAlt+-")} не спрацює на RAlt + Shift + -, під це окремий bind`,
+    s5h: "Меню в треї",
+    menuDesc: ["тимчасово вимикає всі комбінації, іконка стає сіра", "відкриває конфіг", "папка з конфігом, якщо хочеш зробити бекап",
+               "перечитати конфіг вручну, але зазвичай не треба", "цей гайд", "запускатись разом з Windows", "вийти"],
+    bonush: "Кнопки на самій клавіатурі",
+    bonus1: `Якщо в тебе HATOR чи інша клавіатура з власною програмою, постав там на Fn-шар клавіші ${C("F13")}–${C("F24")}. На звичайних клавіатурах їх нема, тому вони нічим не зайняті`,
+    bonus2: "А вже в Glyphkey повісь на них що завгодно. Виходить типу окремі кнопки під свої штуки",
+    troubleh: "Часті проблеми",
+    problems: [
+      ["У якомусь вікні не працює.", "Скоріш за все воно запущене від адміністратора. Windows не дає звичайним програмам туди друкувати, тут нічого не зробиш, хіба запускати Glyphkey теж від адміна"],
+      ["Друкує двічі.", "Перевір, чи не запущена ще якась програма, яка теж ловить ці клавіші, типу AutoHotkey"],
+      ["Не бачу іконку.", `Подивись під стрілочкою ${K("^")} в треї. Можна перетягнути іконку звідти на панель, щоб завжди була видна`],
+    ],
+    menu: ["Пауза", "Редагувати комбінації…", "Відкрити папку з конфігом", "Перечитати", "Як користуватись", "Запускати з Windows", "Вийти"],
+  },
+
+  en: {
+    name: "English",
+    title: "Glyphkey: getting started",
+    lead: "A quick guide to using it. Takes about 5 minutes",
+    step: (n) => `Step ${n}`, bonus: "Bonus", trouble: "If something's off",
+    s1h: "Check that it's running",
+    s1: [
+      `There should be a keycap icon in the tray, bottom right. If you can't see it, it may be hiding under the ${K("^")} arrow`,
+      `Open any text field, Notepad is fine, and press ${K("Right Alt")} + ${K("-")}. You should get ${BIG("—")}`,
+      "If it typed, you're all set, it's working",
+    ],
+    s2h: "What's set up already",
+    shortcuts: ["em dash", "en dash", "typographic apostrophe", "guillemets, with the cursor placed between them"],
+    s2note: "Works in any keyboard layout, because it looks at physical keys, not letters",
+    s3h: "Add your own shortcut",
+    s3a: (edit) => `Click the tray icon and choose <b>${edit}</b>. The settings file opens`,
+    s3b: `Add this to the end, for example, to get an ellipsis on ${RALT} + ${K(".")}:`,
+    s3c: "Save the file. A second later a notification says the shortcuts were reloaded, and you can try it. No restart needed",
+    s3note: "If something's wrong, the notification tells you what, and your previous shortcuts keep working",
+    s4h: "What else it can do",
+    s4a: `There are three actions. ${C("text")} types text, ${C("key")} turns one key into another, ${C("combo")} sends a shortcut`,
+    s4code: { snippet: "a whole snippet, \\n is Enter", caps: "CapsLock as Esc", shot: "screenshot on F13", text: "Thanks!\\nHave a nice day" },
+    s4b: `Modifiers: ${C("Ctrl")} ${C("Alt")} ${C("Shift")} ${C("Win")}, or a specific side like ${C("RAlt")} or ${C("LCtrl")}. The full list of key names is in the comments of the config itself`,
+    s4note: `A shortcut fires only with exactly the modifiers it lists. So ${C("RAlt+-")} won't fire on RAlt + Shift + -, that needs its own bind`,
+    s5h: "The tray menu",
+    menuDesc: ["turns all shortcuts off for a while, the icon goes grey", "opens the config", "the folder with the config, handy for backups",
+               "re-read the config by hand, usually not needed", "this guide", "start automatically when you sign in", "exit"],
+    bonush: "Buttons on the keyboard itself",
+    bonus1: `If you have a HATOR or another keyboard with its own software, put ${C("F13")}–${C("F24")} on its Fn layer. Regular keyboards don't have those keys, so nothing else uses them`,
+    bonus2: "Then bind them to anything in Glyphkey. You get dedicated buttons for your own stuff",
+    troubleh: "Common problems",
+    problems: [
+      ["Doesn't work in some window.", "Most likely it's running as administrator. Windows doesn't let normal apps type into those, the only way around it is to run Glyphkey as administrator too"],
+      ["Types twice.", "Check whether another program that catches the same keys is running, like AutoHotkey"],
+      ["Can't see the icon.", `Look under the ${K("^")} arrow in the tray. You can drag the icon from there onto the taskbar so it's always visible`],
+    ],
+    menu: ["Pause", "Edit shortcuts…", "Open config folder", "Reload", "Getting started", "Start with Windows", "Quit"],
+  },
+
+  es: {
+    name: "Español",
+    title: "Glyphkey: primeros pasos",
+    lead: "Una guía rápida para empezar. Son unos 5 minutos",
+    step: (n) => `Paso ${n}`, bonus: "Extra", trouble: "Si algo falla",
+    s1h: "Comprueba que funciona",
+    s1: [
+      `En la bandeja del sistema, abajo a la derecha, debería haber un icono con una tecla. Si no lo ves, puede estar oculto bajo la flecha ${K("^")}`,
+      `Abre cualquier campo de texto, el Bloc de notas sirve, y pulsa ${K("Alt Der")} + ${K("-")}. Debería aparecer ${BIG("—")}`,
+      "Si aparece, todo listo, ya funciona",
+    ],
+    s2h: "Lo que ya viene configurado",
+    shortcuts: ["raya", "semirraya", "apóstrofo tipográfico", "comillas angulares, con el cursor entre ellas"],
+    s2note: "Funciona con cualquier distribución de teclado, porque se fija en las teclas físicas, no en las letras",
+    s3h: "Añade tu propio atajo",
+    s3a: (edit) => `Haz clic en el icono de la bandeja y elige <b>${edit}</b>. Se abrirá el archivo de configuración`,
+    s3b: `Añade esto al final, por ejemplo, para escribir puntos suspensivos con ${RALT} + ${K(".")}:`,
+    s3c: "Guarda el archivo. Un segundo después una notificación avisa de que los atajos se han recargado, y ya puedes probarlo. No hace falta reiniciar nada",
+    s3note: "Si hay algún error, la notificación te dice qué pasa, y los atajos anteriores siguen funcionando",
+    s4h: "Qué más puede hacer",
+    s4a: `Hay tres acciones. ${C("text")} escribe texto, ${C("key")} convierte una tecla en otra, ${C("combo")} envía un atajo`,
+    s4code: { snippet: "una plantilla entera, \\n es Intro", caps: "BloqMayús como Esc", shot: "captura de pantalla en F13", text: "¡Gracias!\\nQue tengas un buen día" },
+    s4b: `Modificadores: ${C("Ctrl")} ${C("Alt")} ${C("Shift")} ${C("Win")}, o de un lado concreto, como ${C("RAlt")} o ${C("LCtrl")}. La lista completa de nombres de teclas está en los comentarios del propio archivo`,
+    s4note: `Un atajo solo se activa con exactamente los modificadores que indica. Así que ${C("RAlt+-")} no se activa con RAlt + Shift + -, eso necesita su propio bind`,
+    s5h: "El menú de la bandeja",
+    menuDesc: ["desactiva todos los atajos un rato, el icono se pone gris", "abre la configuración", "la carpeta de la configuración, útil para copias de seguridad",
+               "vuelve a leer la configuración a mano, normalmente no hace falta", "esta guía", "se inicia automáticamente al entrar en Windows", "cerrar"],
+    bonush: "Botones en el propio teclado",
+    bonus1: `Si tienes un HATOR u otro teclado con su propio programa, pon ${C("F13")}–${C("F24")} en su capa Fn. Los teclados normales no tienen esas teclas, así que nada más las usa`,
+    bonus2: "Luego asígnales lo que quieras en Glyphkey. Tendrás botones propios para tus cosas",
+    troubleh: "Problemas habituales",
+    problems: [
+      ["No funciona en alguna ventana.", "Seguramente se ejecuta como administrador. Windows no deja que los programas normales escriban ahí; la única solución es ejecutar Glyphkey también como administrador"],
+      ["Escribe dos veces.", "Comprueba si hay otro programa que capture las mismas teclas, como AutoHotkey"],
+      ["No veo el icono.", `Mira bajo la flecha ${K("^")} de la bandeja. Puedes arrastrar el icono a la barra de tareas para que se vea siempre`],
+    ],
+    menu: ["Pausar", "Editar atajos…", "Abrir carpeta de configuración", "Recargar", "Primeros pasos", "Iniciar con Windows", "Salir"],
+  },
+
+  pt: {
+    name: "Português",
+    title: "Glyphkey: primeiros passos",
+    lead: "Um guia rápido para começar. Leva uns 5 minutos",
+    step: (n) => `Passo ${n}`, bonus: "Bônus", trouble: "Se algo der errado",
+    s1h: "Confira se está funcionando",
+    s1: [
+      `Na bandeja do sistema, no canto inferior direito, deve haver um ícone de tecla. Se não aparecer, ele pode estar escondido na seta ${K("^")}`,
+      `Abra qualquer campo de texto, o Bloco de Notas serve, e pressione ${K("Alt Dir")} + ${K("-")}. Deve aparecer ${BIG("—")}`,
+      "Se apareceu, está tudo certo, já está funcionando",
+    ],
+    s2h: "O que já vem configurado",
+    shortcuts: ["travessão", "meia-risca", "apóstrofo tipográfico", "aspas angulares, com o cursor entre elas"],
+    s2note: "Funciona em qualquer layout de teclado, porque olha para as teclas físicas, não para as letras",
+    s3h: "Crie seu próprio atalho",
+    s3a: (edit) => `Clique no ícone da bandeja e escolha <b>${edit}</b>. O arquivo de configuração vai abrir`,
+    s3b: `Adicione isto no final, por exemplo, para ter reticências em ${RALT} + ${K(".")}:`,
+    s3c: "Salve o arquivo. Um segundo depois uma notificação avisa que os atalhos foram recarregados, e já dá para testar. Não precisa reiniciar nada",
+    s3note: "Se houver algum erro, a notificação diz o que é, e os atalhos anteriores continuam funcionando",
+    s4h: "O que mais ele faz",
+    s4a: `São três ações. ${C("text")} digita texto, ${C("key")} transforma uma tecla em outra, ${C("combo")} envia um atalho`,
+    s4code: { snippet: "um modelo inteiro, \\n é Enter", caps: "CapsLock como Esc", shot: "captura de tela no F13", text: "Obrigado!\\nTenha um bom dia" },
+    s4b: `Modificadores: ${C("Ctrl")} ${C("Alt")} ${C("Shift")} ${C("Win")}, ou de um lado específico, como ${C("RAlt")} ou ${C("LCtrl")}. A lista completa de nomes de teclas está nos comentários do próprio arquivo`,
+    s4note: `Um atalho só dispara com exatamente os modificadores que ele lista. Então ${C("RAlt+-")} não dispara com RAlt + Shift + -, isso precisa de um bind próprio`,
+    s5h: "O menu da bandeja",
+    menuDesc: ["desliga todos os atalhos por um tempo, o ícone fica cinza", "abre a configuração", "a pasta da configuração, útil para backup",
+               "relê a configuração manualmente, normalmente não é preciso", "este guia", "inicia automaticamente ao entrar no Windows", "fechar"],
+    bonush: "Botões no próprio teclado",
+    bonus1: `Se você tem um HATOR ou outro teclado com programa próprio, coloque ${C("F13")}–${C("F24")} na camada Fn dele. Teclados comuns não têm essas teclas, então nada mais as usa`,
+    bonus2: "Depois associe o que quiser a elas no Glyphkey. Você ganha botões só seus",
+    troubleh: "Problemas comuns",
+    problems: [
+      ["Não funciona em alguma janela.", "Provavelmente ela está rodando como administrador. O Windows não deixa programas comuns digitarem nela; a única saída é rodar o Glyphkey como administrador também"],
+      ["Digita duas vezes.", "Veja se outro programa que captura as mesmas teclas está aberto, como o AutoHotkey"],
+      ["Não vejo o ícone.", `Procure na seta ${K("^")} da bandeja. Dá para arrastar o ícone de lá para a barra de tarefas, para ele ficar sempre visível`],
+    ],
+    menu: ["Pausar", "Editar atalhos…", "Abrir pasta de configuração", "Recarregar", "Primeiros passos", "Iniciar com o Windows", "Sair"],
+  },
+
+  fr: {
+    name: "Français",
+    title: "Glyphkey : prise en main",
+    lead: "Un guide rapide pour démarrer. Comptez environ 5 minutes",
+    step: (n) => `Étape ${n}`, bonus: "Bonus", trouble: "En cas de souci",
+    s1h: "Vérifiez qu’il fonctionne",
+    s1: [
+      `Une icône de touche doit apparaître dans la zone de notification, en bas à droite. Si vous ne la voyez pas, elle est peut-être cachée sous la flèche ${K("^")}`,
+      `Ouvrez n’importe quel champ de texte, le Bloc-notes suffit, et appuyez sur ${K("Alt Gr")} + ${K("-")}. Vous devriez obtenir ${BIG("—")}`,
+      "Si ça s’affiche, tout est prêt, ça fonctionne",
+    ],
+    s2h: "Ce qui est déjà configuré",
+    shortcuts: ["tiret cadratin", "tiret demi-cadratin", "apostrophe typographique", "guillemets, avec le curseur placé entre les deux"],
+    s2note: "Fonctionne avec n’importe quelle disposition de clavier, car il se base sur les touches physiques, pas sur les lettres",
+    s3h: "Ajoutez votre propre raccourci",
+    s3a: (edit) => `Cliquez sur l’icône et choisissez <b>${edit}</b>. Le fichier de configuration s’ouvre`,
+    s3b: `Ajoutez ceci à la fin, par exemple, pour obtenir des points de suspension avec ${RALT} + ${K(".")} :`,
+    s3c: "Enregistrez le fichier. Une seconde plus tard, une notification indique que les raccourcis sont rechargés, et vous pouvez essayer. Pas besoin de redémarrer",
+    s3note: "En cas d’erreur, la notification explique le problème, et vos raccourcis précédents continuent de fonctionner",
+    s4h: "Ce qu’il sait faire d’autre",
+    s4a: `Il y a trois actions. ${C("text")} tape du texte, ${C("key")} transforme une touche en une autre, ${C("combo")} envoie un raccourci`,
+    s4code: { snippet: "tout un modèle, \\n correspond à Entrée", caps: "Verr. Maj comme Échap", shot: "capture d’écran sur F13", text: "Merci !\\nBonne journée" },
+    s4b: `Modificateurs : ${C("Ctrl")} ${C("Alt")} ${C("Shift")} ${C("Win")}, ou d’un côté précis, comme ${C("RAlt")} ou ${C("LCtrl")}. La liste complète des noms de touches se trouve dans les commentaires du fichier lui-même`,
+    s4note: `Un raccourci ne se déclenche qu’avec exactement les modificateurs indiqués. Donc ${C("RAlt+-")} ne se déclenche pas avec RAlt + Shift + -, il faut un bind séparé`,
+    s5h: "Le menu de l’icône",
+    menuDesc: ["désactive tous les raccourcis un moment, l’icône devient grise", "ouvre la configuration", "le dossier de configuration, pratique pour une sauvegarde",
+               "relit la configuration à la main, rarement nécessaire", "ce guide", "se lance automatiquement à l’ouverture de session", "quitter"],
+    bonush: "Des boutons sur le clavier lui-même",
+    bonus1: `Si vous avez un HATOR ou un autre clavier avec son propre logiciel, placez ${C("F13")}–${C("F24")} sur sa couche Fn. Les claviers ordinaires n’ont pas ces touches, donc rien d’autre ne les utilise`,
+    bonus2: "Associez-leur ensuite ce que vous voulez dans Glyphkey. Vous obtenez des boutons dédiés",
+    troubleh: "Problèmes fréquents",
+    problems: [
+      ["Ça ne marche pas dans une fenêtre.", "Elle est sans doute lancée en tant qu’administrateur. Windows empêche les programmes ordinaires d’y taper ; la seule solution est de lancer Glyphkey en administrateur aussi"],
+      ["Ça tape deux fois.", "Vérifiez qu’aucun autre programme n’intercepte les mêmes touches, comme AutoHotkey"],
+      ["Je ne vois pas l’icône.", `Regardez sous la flèche ${K("^")}. Vous pouvez faire glisser l’icône sur la barre des tâches pour qu’elle reste visible`],
+    ],
+    menu: ["Pause", "Modifier les raccourcis…", "Ouvrir le dossier de configuration", "Recharger", "Prise en main", "Lancer au démarrage de Windows", "Quitter"],
+  },
+
+  de: {
+    name: "Deutsch",
+    title: "Glyphkey: Erste Schritte",
+    lead: "Eine kurze Anleitung für den Einstieg. Dauert etwa 5 Minuten",
+    step: (n) => `Schritt ${n}`, bonus: "Bonus", trouble: "Wenn etwas nicht klappt",
+    s1h: "Prüfen, ob es läuft",
+    s1: [
+      `Im Infobereich unten rechts sollte ein Tasten-Symbol zu sehen sein. Falls nicht, steckt es vielleicht unter dem Pfeil ${K("^")}`,
+      `Öffne ein beliebiges Textfeld, der Editor reicht, und drücke ${K("Alt Gr")} + ${K("-")}. Es sollte ${BIG("—")} erscheinen`,
+      "Wenn es erscheint, passt alles, es läuft",
+    ],
+    s2h: "Was schon eingerichtet ist",
+    shortcuts: ["Geviertstrich", "Halbgeviertstrich", "typografischer Apostroph", "Guillemets, der Cursor steht dazwischen"],
+    s2note: "Funktioniert mit jedem Tastaturlayout, weil es auf die physischen Tasten schaut, nicht auf die Buchstaben",
+    s3h: "Eigenes Tastenkürzel hinzufügen",
+    s3a: (edit) => `Klicke auf das Symbol und wähle <b>${edit}</b>. Die Konfigurationsdatei öffnet sich`,
+    s3b: `Füge zum Beispiel das hier am Ende ein, für Auslassungspunkte auf ${RALT} + ${K(".")}:`,
+    s3c: "Speichere die Datei. Eine Sekunde später meldet eine Benachrichtigung, dass die Kürzel neu geladen wurden, und du kannst es ausprobieren. Kein Neustart nötig",
+    s3note: "Bei einem Fehler sagt dir die Benachrichtigung, was nicht stimmt, und die bisherigen Kürzel funktionieren weiter",
+    s4h: "Was es noch kann",
+    s4a: `Es gibt drei Aktionen. ${C("text")} tippt Text, ${C("key")} macht aus einer Taste eine andere, ${C("combo")} sendet ein Tastenkürzel`,
+    s4code: { snippet: "ein ganzer Textbaustein, \\n ist Enter", caps: "Feststelltaste als Esc", shot: "Screenshot auf F13", text: "Danke!\\nSchönen Tag noch" },
+    s4b: `Modifikatoren: ${C("Ctrl")} ${C("Alt")} ${C("Shift")} ${C("Win")}, oder eine bestimmte Seite wie ${C("RAlt")} oder ${C("LCtrl")}. Die vollständige Liste der Tastennamen steht in den Kommentaren der Datei selbst`,
+    s4note: `Ein Kürzel löst nur mit genau den angegebenen Modifikatoren aus. ${C("RAlt+-")} reagiert also nicht auf RAlt + Shift + -, dafür braucht es ein eigenes bind`,
+    s5h: "Das Menü im Infobereich",
+    menuDesc: ["schaltet alle Kürzel vorübergehend ab, das Symbol wird grau", "öffnet die Konfiguration", "der Ordner mit der Konfiguration, praktisch für Backups",
+               "liest die Konfiguration von Hand neu ein, meist unnötig", "diese Anleitung", "startet automatisch bei der Anmeldung", "beenden"],
+    bonush: "Tasten direkt auf der Tastatur",
+    bonus1: `Wenn du eine HATOR oder eine andere Tastatur mit eigener Software hast, lege ${C("F13")}–${C("F24")} auf deren Fn-Ebene. Normale Tastaturen haben diese Tasten nicht, also nutzt sie sonst nichts`,
+    bonus2: "Dann belegst du sie in Glyphkey mit allem, was du willst. So bekommst du eigene Tasten für deine Sachen",
+    troubleh: "Häufige Probleme",
+    problems: [
+      ["In einem Fenster klappt es nicht.", "Das Fenster läuft vermutlich als Administrator. Windows lässt normale Programme dort nicht tippen; der einzige Weg ist, Glyphkey ebenfalls als Administrator zu starten"],
+      ["Es tippt doppelt.", "Prüfe, ob noch ein anderes Programm dieselben Tasten abfängt, etwa AutoHotkey"],
+      ["Ich sehe das Symbol nicht.", `Schau unter dem Pfeil ${K("^")} nach. Du kannst das Symbol von dort in die Taskleiste ziehen, damit es immer sichtbar ist`],
+    ],
+    menu: ["Pause", "Tastenkürzel bearbeiten…", "Konfigurationsordner öffnen", "Neu laden", "Erste Schritte", "Mit Windows starten", "Beenden"],
+  },
+
+  pl: {
+    name: "Polski",
+    title: "Glyphkey: pierwsze kroki",
+    lead: "Krótki przewodnik na start. Zajmie około 5 minut",
+    step: (n) => `Krok ${n}`, bonus: "Bonus", trouble: "Jeśli coś nie działa",
+    s1h: "Sprawdź, czy działa",
+    s1: [
+      `W zasobniku systemowym, w prawym dolnym rogu, powinna być ikona klawisza. Jeśli jej nie widać, może być ukryta pod strzałką ${K("^")}`,
+      `Otwórz dowolne pole tekstowe, choćby Notatnik, i naciśnij ${K("Prawy Alt")} + ${K("-")}. Powinno pojawić się ${BIG("—")}`,
+      "Jeśli się pojawiło, wszystko gra, już działa",
+    ],
+    s2h: "Co jest już ustawione",
+    shortcuts: ["pauza", "półpauza", "apostrof typograficzny", "cudzysłów francuski, kursor ląduje w środku"],
+    s2note: "Działa w każdym układzie klawiatury, bo patrzy na fizyczne klawisze, a nie na litery",
+    s3h: "Dodaj własny skrót",
+    s3a: (edit) => `Kliknij ikonę w zasobniku i wybierz <b>${edit}</b>. Otworzy się plik konfiguracji`,
+    s3b: `Dopisz na końcu na przykład wielokropek pod ${RALT} + ${K(".")}:`,
+    s3c: "Zapisz plik. Sekundę później powiadomienie poinformuje, że skróty zostały wczytane, i można próbować. Nie trzeba niczego restartować",
+    s3note: "Jeśli coś jest nie tak, powiadomienie powie co, a poprzednie skróty dalej będą działać",
+    s4h: "Co jeszcze potrafi",
+    s4a: `Są trzy akcje. ${C("text")} wpisuje tekst, ${C("key")} zamienia jeden klawisz w inny, ${C("combo")} wysyła skrót`,
+    s4code: { snippet: "cały szablon, \\n to Enter", caps: "CapsLock jako Esc", shot: "zrzut ekranu pod F13", text: "Dziękuję!\\nMiłego dnia" },
+    s4b: `Modyfikatory: ${C("Ctrl")} ${C("Alt")} ${C("Shift")} ${C("Win")}, albo z konkretnej strony, np. ${C("RAlt")} czy ${C("LCtrl")}. Pełna lista nazw klawiszy jest w komentarzach samego pliku`,
+    s4note: `Skrót działa tylko z dokładnie tymi modyfikatorami, które ma w opisie. Czyli ${C("RAlt+-")} nie zadziała na RAlt + Shift + -, na to potrzebny jest osobny bind`,
+    s5h: "Menu w zasobniku",
+    menuDesc: ["chwilowo wyłącza wszystkie skróty, ikona robi się szara", "otwiera konfigurację", "folder z konfiguracją, przydatny do kopii zapasowej",
+               "ręcznie wczytuje konfigurację, zwykle niepotrzebne", "ten przewodnik", "uruchamia się automatycznie po zalogowaniu", "zamknij"],
+    bonush: "Przyciski na samej klawiaturze",
+    bonus1: `Jeśli masz klawiaturę HATOR albo inną z własnym programem, ustaw w niej na warstwie Fn klawisze ${C("F13")}–${C("F24")}. Zwykłe klawiatury ich nie mają, więc nic innego ich nie używa`,
+    bonus2: "A potem przypisz im w Glyphkey, co tylko chcesz. Masz własne przyciski do swoich rzeczy",
+    troubleh: "Częste problemy",
+    problems: [
+      ["W jakimś oknie nie działa.", "Najpewniej jest uruchomione jako administrator. Windows nie pozwala zwykłym programom tam pisać; jedyne wyjście to uruchomić Glyphkey też jako administrator"],
+      ["Wpisuje podwójnie.", "Sprawdź, czy nie działa inny program, który łapie te same klawisze, np. AutoHotkey"],
+      ["Nie widzę ikony.", `Zajrzyj pod strzałkę ${K("^")} w zasobniku. Możesz przeciągnąć ikonę na pasek zadań, żeby zawsze była widoczna`],
+    ],
+    menu: ["Wstrzymaj", "Edytuj skróty…", "Otwórz folder konfiguracji", "Wczytaj ponownie", "Pierwsze kroki", "Uruchamiaj z Windows", "Zakończ"],
+  },
+};
+
+function render(code) {
+  const t = LANGS[code];
+  document.documentElement.lang = code;
+  document.title = t.title;
+  document.getElementById("lead").textContent = t.lead;
+
+  const keys = [
+    `${RALT} + ${K("-")}`, `${RALT} + ${SHIFT} + ${K("-")}`, `${RALT} + ${K("'")}`, `${RALT} + ${SHIFT} + ${K("'")}`,
+  ];
+  const glyphs = ["—", "–", "’", "«»"];
+  const shortcutRows = keys.map((k, i) => `<tr><td>${k}</td><td>${BIG(glyphs[i])} ${t.shortcuts[i]}</td></tr>`).join("");
+  const menuRows = t.menu.map((m, i) => `<tr><td><b>${m}</b></td><td>${t.menuDesc[i]}</td></tr>`).join("");
+  const c = t.s4code;
+
+  const sections = [
+    [t.step(1), t.s1h, t.s1.map((p) => `<p>${p}</p>`).join("")],
+    [t.step(2), t.s2h, `<table>${shortcutRows}</table><p class="note">${t.s2note}</p>`],
+    [t.step(3), t.s3h,
+      `<p>${t.s3a(t.menu[1])}</p><p>${t.s3b}</p>` +
+      `<pre><code>[[bind]]\nkeys = "RAlt+."\ntext = "…"</code></pre>` +
+      `<p>${t.s3c}</p><p class="note">${t.s3note}</p>`],
+    [t.step(4), t.s4h,
+      `<p>${t.s4a}</p><pre><code># ${c.snippet}\n[[bind]]\nkeys = "RAlt+S"\ntext = "${c.text}"\n\n` +
+      `# ${c.caps}\n[[bind]]\nkeys = "CapsLock"\nkey = "Esc"\n\n# ${c.shot}\n[[bind]]\nkeys = "F13"\ncombo = "Win+Shift+S"</code></pre>` +
+      `<p>${t.s4b}</p><p class="note">${t.s4note}</p>`],
+    [t.step(5), t.s5h, `<table>${menuRows}</table>`],
+    [t.bonus, t.bonush, `<p>${t.bonus1}</p><p>${t.bonus2}</p>`],
+    [t.trouble, t.troubleh, t.problems.map(([q, a]) => `<p><b>${q}</b> ${a}</p>`).join("")],
+  ];
+  document.getElementById("content").innerHTML = sections
+    .map(([tag, h, body]) => `<section><div class="step">${tag}</div><h2>${h}</h2>${body}</section>`)
+    .join("");
+}
+
+(function () {
+  const select = document.getElementById("lang");
+  for (const [code, t] of Object.entries(LANGS)) select.add(new Option(t.name, code));
+
+  // ?lang=xx (the app passes nothing; handy for testing) > saved choice > browser language > English.
+  let saved = null;
+  try { saved = localStorage.getItem("glyphkey-lang"); } catch (e) {}
+  const fromUrl = new URLSearchParams(location.search).get("lang");
+  const fromBrowser = (navigator.languages || [navigator.language || ""])
+    .map((l) => l.toLowerCase().slice(0, 2)).find((l) => l in LANGS);
+  const code = [fromUrl, saved, fromBrowser].find((l) => l && l in LANGS) || "en";
+
+  select.value = code;
+  render(code);
+  select.addEventListener("change", () => {
+    render(select.value);
+    try { localStorage.setItem("glyphkey-lang", select.value); } catch (e) {}
+  });
+})();
+</script>
+</body>
+</html>
