@@ -1,0 +1,26 @@
+# Glyphkey: polski. Same keys as en.toml (a test checks it).
+
+name = "Polski"
+
+pause = "Wstrzymaj"
+edit = "Edytuj skróty…"
+folder = "Otwórz folder konfiguracji"
+reload = "Wczytaj ponownie"
+guide = "Pierwsze kroki"
+language = "Język"
+system_default = "Domyślny systemowy"
+autostart = "Uruchamiaj z Windows"
+quit = "Zakończ"
+
+tip_count = "Glyphkey: skróty: {n}"
+tip_paused = "Glyphkey: wstrzymany"
+
+reloaded_title = "Skróty wczytane ponownie"
+reloaded_body = "Aktywne skróty: {n}"
+config_error_title = "Błąd w konfiguracji: zostawiono poprzednie skróty"
+running_title = "Glyphkey działa"
+running_body = "Kliknij ikonę w zasobniku, aby zobaczyć opcje."
+welcome_body = "Spróbuj Prawy Alt + - w dowolnym polu tekstowym. Kliknij ikonę w zasobniku, aby zobaczyć opcje."
+guide_missing_title = "Nie znaleziono przewodnika"
+guide_missing_body = "Brak pliku tutorial.html obok glyphkey.exe."
+autostart_error = "Nie udało się zmienić autostartu"

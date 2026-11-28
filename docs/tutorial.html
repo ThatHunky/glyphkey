@@ -58,7 +58,7 @@
 
 <script>
 // Each language gives its words; the page structure, key caps and config snippets are shared.
-// Menu item names must match src/i18n.rs, so the guide names what the tray actually shows.
+// Menu item names must match locales/*.toml (a test checks it), so the guide names what the tray shows.
 const K = (s) => `<kbd>${s}</kbd>`;
 const C = (s) => `<code>${s}</code>`;
 const BIG = (s) => `<span class="big">${s}</span>`;
@@ -91,7 +91,7 @@ const LANGS = {
     s4note: `Комбінація спрацьовує тільки з тими модифікаторами, що в ній є. Тобто ${C("RAlt+-")} не спрацює на RAlt + Shift + -, під це окремий bind`,
     s5h: "Меню в треї",
     menuDesc: ["тимчасово вимикає всі комбінації, іконка стає сіра", "відкриває конфіг", "папка з конфігом, якщо хочеш зробити бекап",
-               "перечитати конфіг вручну, але зазвичай не треба", "цей гайд", "запускатись разом з Windows", "вийти"],
+               "перечитати конфіг вручну, але зазвичай не треба", "цей гайд", "мова меню і сповіщень, за замовчуванням як у Windows", "запускатись разом з Windows", "вийти"],
     bonush: "Кнопки на самій клавіатурі",
     bonus1: `Якщо в тебе HATOR чи інша клавіатура з власною програмою, постав там на Fn-шар клавіші ${C("F13")}–${C("F24")}. На звичайних клавіатурах їх нема, тому вони нічим не зайняті`,
     bonus2: "А вже в Glyphkey повісь на них що завгодно. Виходить типу окремі кнопки під свої штуки",
@@ -101,7 +101,7 @@ const LANGS = {
       ["Друкує двічі.", "Перевір, чи не запущена ще якась програма, яка теж ловить ці клавіші, типу AutoHotkey"],
       ["Не бачу іконку.", `Подивись під стрілочкою ${K("^")} в треї. Можна перетягнути іконку звідти на панель, щоб завжди була видна`],
     ],
-    menu: ["Пауза", "Редагувати комбінації…", "Відкрити папку з конфігом", "Перечитати", "Як користуватись", "Запускати з Windows", "Вийти"],
+    menu: ["Пауза", "Редагувати комбінації…", "Відкрити папку з конфігом", "Перечитати", "Як користуватись", "Мова", "Запускати з Windows", "Вийти"],
   },
 
   en: {
@@ -130,7 +130,7 @@ const LANGS = {
     s4note: `A shortcut fires only with exactly the modifiers it lists. So ${C("RAlt+-")} won't fire on RAlt + Shift + -, that needs its own bind`,
     s5h: "The tray menu",
     menuDesc: ["turns all shortcuts off for a while, the icon goes grey", "opens the config", "the folder with the config, handy for backups",
-               "re-read the config by hand, usually not needed", "this guide", "start automatically when you sign in", "exit"],
+               "re-read the config by hand, usually not needed", "this guide", "the language of the menu and notifications; by default the same as Windows", "start automatically when you sign in", "exit"],
     bonush: "Buttons on the keyboard itself",
     bonus1: `If you have a HATOR or another keyboard with its own software, put ${C("F13")}–${C("F24")} on its Fn layer. Regular keyboards don't have those keys, so nothing else uses them`,
     bonus2: "Then bind them to anything in Glyphkey. You get dedicated buttons for your own stuff",
@@ -140,7 +140,7 @@ const LANGS = {
       ["Types twice.", "Check whether another program that catches the same keys is running, like AutoHotkey"],
       ["Can't see the icon.", `Look under the ${K("^")} arrow in the tray. You can drag the icon from there onto the taskbar so it's always visible`],
     ],
-    menu: ["Pause", "Edit shortcuts…", "Open config folder", "Reload", "Getting started", "Start with Windows", "Quit"],
+    menu: ["Pause", "Edit shortcuts…", "Open config folder", "Reload", "Getting started", "Language", "Start with Windows", "Quit"],
   },
 
   es: {
@@ -169,7 +169,7 @@ const LANGS = {
     s4note: `Un atajo solo se activa con exactamente los modificadores que indica. Así que ${C("RAlt+-")} no se activa con RAlt + Shift + -, eso necesita su propio bind`,
     s5h: "El menú de la bandeja",
     menuDesc: ["desactiva todos los atajos un rato, el icono se pone gris", "abre la configuración", "la carpeta de la configuración, útil para copias de seguridad",
-               "vuelve a leer la configuración a mano, normalmente no hace falta", "esta guía", "se inicia automáticamente al entrar en Windows", "cerrar"],
+               "vuelve a leer la configuración a mano, normalmente no hace falta", "esta guía", "el idioma del menú y las notificaciones; por defecto, el de Windows", "se inicia automáticamente al entrar en Windows", "cerrar"],
     bonush: "Botones en el propio teclado",
     bonus1: `Si tienes un HATOR u otro teclado con su propio programa, pon ${C("F13")}–${C("F24")} en su capa Fn. Los teclados normales no tienen esas teclas, así que nada más las usa`,
     bonus2: "Luego asígnales lo que quieras en Glyphkey. Tendrás botones propios para tus cosas",
@@ -179,7 +179,7 @@ const LANGS = {
       ["Escribe dos veces.", "Comprueba si hay otro programa que capture las mismas teclas, como AutoHotkey"],
       ["No veo el icono.", `Mira bajo la flecha ${K("^")} de la bandeja. Puedes arrastrar el icono a la barra de tareas para que se vea siempre`],
     ],
-    menu: ["Pausar", "Editar atajos…", "Abrir carpeta de configuración", "Recargar", "Primeros pasos", "Iniciar con Windows", "Salir"],
+    menu: ["Pausar", "Editar atajos…", "Abrir carpeta de configuración", "Recargar", "Primeros pasos", "Idioma", "Iniciar con Windows", "Salir"],
   },
 
   pt: {
@@ -208,7 +208,7 @@ const LANGS = {
     s4note: `Um atalho só dispara com exatamente os modificadores que ele lista. Então ${C("RAlt+-")} não dispara com RAlt + Shift + -, isso precisa de um bind próprio`,
     s5h: "O menu da bandeja",
     menuDesc: ["desliga todos os atalhos por um tempo, o ícone fica cinza", "abre a configuração", "a pasta da configuração, útil para backup",
-               "relê a configuração manualmente, normalmente não é preciso", "este guia", "inicia automaticamente ao entrar no Windows", "fechar"],
+               "relê a configuração manualmente, normalmente não é preciso", "este guia", "o idioma do menu e das notificações; por padrão, o do Windows", "inicia automaticamente ao entrar no Windows", "fechar"],
     bonush: "Botões no próprio teclado",
     bonus1: `Se você tem um HATOR ou outro teclado com programa próprio, coloque ${C("F13")}–${C("F24")} na camada Fn dele. Teclados comuns não têm essas teclas, então nada mais as usa`,
     bonus2: "Depois associe o que quiser a elas no Glyphkey. Você ganha botões só seus",
@@ -218,7 +218,7 @@ const LANGS = {
       ["Digita duas vezes.", "Veja se outro programa que captura as mesmas teclas está aberto, como o AutoHotkey"],
       ["Não vejo o ícone.", `Procure na seta ${K("^")} da bandeja. Dá para arrastar o ícone de lá para a barra de tarefas, para ele ficar sempre visível`],
     ],
-    menu: ["Pausar", "Editar atalhos…", "Abrir pasta de configuração", "Recarregar", "Primeiros passos", "Iniciar com o Windows", "Sair"],
+    menu: ["Pausar", "Editar atalhos…", "Abrir pasta de configuração", "Recarregar", "Primeiros passos", "Idioma", "Iniciar com o Windows", "Sair"],
   },
 
   fr: {
@@ -247,7 +247,7 @@ const LANGS = {
     s4note: `Un raccourci ne se déclenche qu’avec exactement les modificateurs indiqués. Donc ${C("RAlt+-")} ne se déclenche pas avec RAlt + Shift + -, il faut un bind séparé`,
     s5h: "Le menu de l’icône",
     menuDesc: ["désactive tous les raccourcis un moment, l’icône devient grise", "ouvre la configuration", "le dossier de configuration, pratique pour une sauvegarde",
-               "relit la configuration à la main, rarement nécessaire", "ce guide", "se lance automatiquement à l’ouverture de session", "quitter"],
+               "relit la configuration à la main, rarement nécessaire", "ce guide", "la langue du menu et des notifications ; par défaut, celle de Windows", "se lance automatiquement à l’ouverture de session", "quitter"],
     bonush: "Des boutons sur le clavier lui-même",
     bonus1: `Si vous avez un HATOR ou un autre clavier avec son propre logiciel, placez ${C("F13")}–${C("F24")} sur sa couche Fn. Les claviers ordinaires n’ont pas ces touches, donc rien d’autre ne les utilise`,
     bonus2: "Associez-leur ensuite ce que vous voulez dans Glyphkey. Vous obtenez des boutons dédiés",
@@ -257,7 +257,7 @@ const LANGS = {
       ["Ça tape deux fois.", "Vérifiez qu’aucun autre programme n’intercepte les mêmes touches, comme AutoHotkey"],
       ["Je ne vois pas l’icône.", `Regardez sous la flèche ${K("^")}. Vous pouvez faire glisser l’icône sur la barre des tâches pour qu’elle reste visible`],
     ],
-    menu: ["Pause", "Modifier les raccourcis…", "Ouvrir le dossier de configuration", "Recharger", "Prise en main", "Lancer au démarrage de Windows", "Quitter"],
+    menu: ["Pause", "Modifier les raccourcis…", "Ouvrir le dossier de configuration", "Recharger", "Prise en main", "Langue", "Lancer au démarrage de Windows", "Quitter"],
   },
 
   de: {
@@ -286,7 +286,7 @@ const LANGS = {
     s4note: `Ein Kürzel löst nur mit genau den angegebenen Modifikatoren aus. ${C("RAlt+-")} reagiert also nicht auf RAlt + Shift + -, dafür braucht es ein eigenes bind`,
     s5h: "Das Menü im Infobereich",
     menuDesc: ["schaltet alle Kürzel vorübergehend ab, das Symbol wird grau", "öffnet die Konfiguration", "der Ordner mit der Konfiguration, praktisch für Backups",
-               "liest die Konfiguration von Hand neu ein, meist unnötig", "diese Anleitung", "startet automatisch bei der Anmeldung", "beenden"],
+               "liest die Konfiguration von Hand neu ein, meist unnötig", "diese Anleitung", "die Sprache von Menü und Benachrichtigungen; standardmäßig die von Windows", "startet automatisch bei der Anmeldung", "beenden"],
     bonush: "Tasten direkt auf der Tastatur",
     bonus1: `Wenn du eine HATOR oder eine andere Tastatur mit eigener Software hast, lege ${C("F13")}–${C("F24")} auf deren Fn-Ebene. Normale Tastaturen haben diese Tasten nicht, also nutzt sie sonst nichts`,
     bonus2: "Dann belegst du sie in Glyphkey mit allem, was du willst. So bekommst du eigene Tasten für deine Sachen",
@@ -296,7 +296,7 @@ const LANGS = {
       ["Es tippt doppelt.", "Prüfe, ob noch ein anderes Programm dieselben Tasten abfängt, etwa AutoHotkey"],
       ["Ich sehe das Symbol nicht.", `Schau unter dem Pfeil ${K("^")} nach. Du kannst das Symbol von dort in die Taskleiste ziehen, damit es immer sichtbar ist`],
     ],
-    menu: ["Pause", "Tastenkürzel bearbeiten…", "Konfigurationsordner öffnen", "Neu laden", "Erste Schritte", "Mit Windows starten", "Beenden"],
+    menu: ["Pause", "Tastenkürzel bearbeiten…", "Konfigurationsordner öffnen", "Neu laden", "Erste Schritte", "Sprache", "Mit Windows starten", "Beenden"],
   },
 
   pl: {
@@ -325,7 +325,7 @@ const LANGS = {
     s4note: `Skrót działa tylko z dokładnie tymi modyfikatorami, które ma w opisie. Czyli ${C("RAlt+-")} nie zadziała na RAlt + Shift + -, na to potrzebny jest osobny bind`,
     s5h: "Menu w zasobniku",
     menuDesc: ["chwilowo wyłącza wszystkie skróty, ikona robi się szara", "otwiera konfigurację", "folder z konfiguracją, przydatny do kopii zapasowej",
-               "ręcznie wczytuje konfigurację, zwykle niepotrzebne", "ten przewodnik", "uruchamia się automatycznie po zalogowaniu", "zamknij"],
+               "ręcznie wczytuje konfigurację, zwykle niepotrzebne", "ten przewodnik", "język menu i powiadomień; domyślnie taki jak w Windows", "uruchamia się automatycznie po zalogowaniu", "zamknij"],
     bonush: "Przyciski na samej klawiaturze",
     bonus1: `Jeśli masz klawiaturę HATOR albo inną z własnym programem, ustaw w niej na warstwie Fn klawisze ${C("F13")}–${C("F24")}. Zwykłe klawiatury ich nie mają, więc nic innego ich nie używa`,
     bonus2: "A potem przypisz im w Glyphkey, co tylko chcesz. Masz własne przyciski do swoich rzeczy",
@@ -335,7 +335,7 @@ const LANGS = {
       ["Wpisuje podwójnie.", "Sprawdź, czy nie działa inny program, który łapie te same klawisze, np. AutoHotkey"],
       ["Nie widzę ikony.", `Zajrzyj pod strzałkę ${K("^")} w zasobniku. Możesz przeciągnąć ikonę na pasek zadań, żeby zawsze była widoczna`],
     ],
-    menu: ["Wstrzymaj", "Edytuj skróty…", "Otwórz folder konfiguracji", "Wczytaj ponownie", "Pierwsze kroki", "Uruchamiaj z Windows", "Zakończ"],
+    menu: ["Wstrzymaj", "Edytuj skróty…", "Otwórz folder konfiguracji", "Wczytaj ponownie", "Pierwsze kroki", "Język", "Uruchamiaj z Windows", "Zakończ"],
   },
 };
 
@@ -377,7 +377,7 @@ function render(code) {
   const select = document.getElementById("lang");
   for (const [code, t] of Object.entries(LANGS)) select.add(new Option(t.name, code));
 
-  // ?lang=xx (the app passes nothing; handy for testing) > saved choice > browser language > English.
+  // ?lang=xx (the app passes its own language) > saved choice > browser language > English.
   let saved = null;
   try { saved = localStorage.getItem("glyphkey-lang"); } catch (e) {}
   const fromUrl = new URLSearchParams(location.search).get("lang");

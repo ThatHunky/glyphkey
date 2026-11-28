@@ -16,7 +16,8 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::ptr::{null, null_mut};
-use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+use std::ffi::c_void;
+use std::sync::atomic::{AtomicPtr, AtomicU32, Ordering::Relaxed};
 use std::time::SystemTime;
 
 use config::{mod_index, Action, Bind, Mods, MOD_VKS};
@@ -24,6 +25,9 @@ use i18n::tr;
 use windows_sys::Win32::Foundation::*;
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::Registry::*;
+use windows_sys::Win32::System::RemoteDesktop::{
+    WTSRegisterSessionNotification, WTSUnRegisterSessionNotification, NOTIFY_FOR_THIS_SESSION,
+};
 use windows_sys::Win32::System::Threading::CreateMutexW;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
 use windows_sys::Win32::UI::Shell::*;
@@ -45,6 +49,7 @@ const ICON_PAUSED: u16 = 2;
 const WM_TRAY: u32 = WM_APP + 1;
 const WM_ALREADY_RUNNING: u32 = WM_APP + 2;
 const TIMER_RELOAD: usize = 1;
+const TIMER_HOOK: usize = 2;
 
 const CMD_PAUSE: usize = 1;
 const CMD_EDIT: usize = 2;
@@ -53,6 +58,9 @@ const CMD_RELOAD: usize = 4;
 const CMD_AUTOSTART: usize = 5;
 const CMD_QUIT: usize = 6;
 const CMD_GUIDE: usize = 7;
+/// "System default" in the language menu; the languages follow it as CMD_LANG_FIRST + index.
+const CMD_LANG_SYSTEM: usize = 100;
+const CMD_LANG_FIRST: usize = 101;
 
 static TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0);
 
@@ -67,11 +75,19 @@ struct App {
     binds: Vec<Bind>,
     /// Physical state of the modifiers, indexed like `MOD_VKS`.
     held: [bool; 8],
+    /// Modifiers we released inside Windows while they're still physically held.
+    released: [bool; 8],
     active: HashMap<u16, Held>,
     paused: bool,
     config_path: PathBuf,
     config_mtime: Option<SystemTime>,
     icons: [HICON; 2], // [running, paused]
+    /// Whether Windows currently has a key down (GetAsyncKeyState). Swappable for tests.
+    key_down: fn(u16) -> bool,
+}
+
+fn system_key_down(vk: u16) -> bool {
+    unsafe { GetAsyncKeyState(vk as i32) < 0 }
 }
 
 // The hook, the window and the timer all run on the main thread.
@@ -149,32 +165,53 @@ fn combo_inputs(mods: &Mods, vk: u16) -> Vec<INPUT> {
     out
 }
 
-/// Wraps `content` so it runs with no modifiers down (otherwise RAlt+— would reach the app as
-/// Alt+—), then puts back the ones the user is still holding.
-fn with_modifiers_released(content: Vec<INPUT>) -> Vec<INPUT> {
-    let down: Vec<u16> =
-        MOD_VKS.iter().copied().filter(|&vk| unsafe { GetAsyncKeyState(vk as i32) } < 0).collect();
-    let mask = down.iter().any(|&vk| matches!(vk, VK_LMENU | VK_RMENU | VK_LWIN | VK_RWIN));
-    let mut out = Vec::new();
-    if mask {
-        tap(VK_MASK, &mut out);
-    }
-    out.extend(down.iter().map(|&vk| key_event(vk, false)));
-    out.extend(content);
-    out.extend(down.iter().map(|&vk| key_event(vk, true)));
-    if mask {
-        tap(VK_MASK, &mut out);
-    }
-    out
-}
-
 impl App {
+    /// Releases every modifier Windows has down, then appends `content`, so RAlt+— doesn't reach
+    /// the app as Alt+—.
+    ///
+    /// The modifiers are deliberately NOT pressed again afterwards. Re-pressing them injects
+    /// key-downs that nothing may ever release: with AltGr layouts (e.g. Ukrainian Enhanced) the
+    /// re-pressed Left Ctrl stayed stuck and every key typed became a Ctrl shortcut. Leaving them
+    /// up is always safe: the user's real key-ups later are no-ops. `released` remembers which
+    /// ones are physically held but up in Windows, so the same shortcut still matches if pressed
+    /// again while the modifiers stay held.
+    fn release_modifiers_then(&mut self, content: Vec<INPUT>) -> Vec<INPUT> {
+        let down: Vec<usize> = (0..MOD_VKS.len()).filter(|&i| (self.key_down)(MOD_VKS[i])).collect();
+        let mut out = Vec::new();
+        // An Alt or Win released right after its own key-down would open a menu / Start.
+        if down.iter().any(|&i| matches!(MOD_VKS[i], VK_LMENU | VK_RMENU | VK_LWIN | VK_RWIN)) {
+            tap(VK_MASK, &mut out);
+        }
+        for &i in &down {
+            out.push(key_event(MOD_VKS[i], false));
+            self.released[i] = true;
+        }
+        out.extend(content);
+        out
+    }
+
     /// A key remapped to a modifier (CapsLock → LCtrl) counts as that modifier for other binds.
     /// Its injected events carry MARKER, so the hook wouldn't track them otherwise.
     fn set_remapped_modifier(&mut self, vk: u16, down: bool) {
         if let Some(i) = mod_index(vk) {
             self.held[i] = down;
+            self.released[i] = false;
         }
+    }
+
+    /// Forgets all key state and returns key-ups for every key a remap is still holding down.
+    /// Used when key-ups may have gone missing (session lock: they happen on the secure desktop,
+    /// which the hook never sees) and on exit, so nothing is left stuck either way.
+    fn reset_keys(&mut self) -> Vec<INPUT> {
+        self.held = [false; 8];
+        self.released = [false; 8];
+        self.active
+            .drain()
+            .filter_map(|(_, h)| match h {
+                Held::Remap(to) => Some(key_event(to, false)),
+                Held::Swallow => None,
+            })
+            .collect()
     }
 
     /// Decides what happens to one key event: (swallow it?, events to send instead).
@@ -189,6 +226,7 @@ impl App {
             let altgr_fake_ctrl = vk == VK_LCONTROL && k.scanCode & 0x200 != 0;
             if !altgr_fake_ctrl {
                 self.held[i] = down;
+                self.released[i] = false;
             }
             return (false, Vec::new());
         }
@@ -209,9 +247,10 @@ impl App {
             return (true, vec![key_event(*to, true)]);
         }
         // Key-ups on the lock screen / UAC desktop never reach the hook (e.g. Win after Win+L).
-        // Forget any modifier Windows itself says is up, or every exact-match bind would stop working.
+        // Forget any modifier Windows itself says is up, or every exact-match bind would stop working
+        // (except the ones we released on purpose, which are still physically held).
         for (i, &m) in MOD_VKS.iter().enumerate() {
-            if self.held[i] && unsafe { GetAsyncKeyState(m as i32) } >= 0 {
+            if self.held[i] && !self.released[i] && !(self.key_down)(m) {
                 self.held[i] = false;
             }
         }
@@ -235,12 +274,14 @@ impl App {
                 (true, vec![key_event(to, true)])
             }
             Action::Text { text, cursor } => {
-                let inputs = with_modifiers_released(text_inputs(text, *cursor));
+                let content = text_inputs(text, *cursor);
+                let inputs = self.release_modifiers_then(content);
                 self.active.insert(vk, Held::Swallow);
                 (true, inputs)
             }
             Action::Combo(mods, key) => {
-                let inputs = with_modifiers_released(combo_inputs(mods, *key));
+                let content = combo_inputs(mods, *key);
+                let inputs = self.release_modifiers_then(content);
                 self.active.insert(vk, Held::Swallow);
                 (true, inputs)
             }
@@ -324,7 +365,7 @@ impl App {
         d.uCallbackMessage = WM_TRAY;
         d.hIcon = self.icons[self.paused as usize];
         let tip = if self.paused {
-            tr().tip_paused.to_string()
+            tr().tip_paused.clone()
         } else {
             tr().tip_count.replace("{n}", &self.binds.len().to_string())
         };
@@ -359,10 +400,10 @@ fn reload(hwnd: HWND, announce: bool, only_if_changed: bool) {
         Some(Ok(n)) => {
             update_tray(NIM_MODIFY);
             if announce {
-                notify(hwnd, tr().reloaded_title, &tr().reloaded_body.replace("{n}", &n.to_string()), false);
+                notify(hwnd, &tr().reloaded_title, &tr().reloaded_body.replace("{n}", &n.to_string()), false);
             }
         }
-        Some(Err(e)) => notify(hwnd, tr().config_error_title, &e, true),
+        Some(Err(e)) => notify(hwnd, &tr().config_error_title, &e, true),
     }
 }
 
@@ -403,10 +444,76 @@ fn guide_path() -> Option<PathBuf> {
         .find(|p| p.exists())
 }
 
+/// Opens the guide in the app's current language.
+///
+/// The language goes in as `?lang=`, but Windows drops the query when it opens a file path, so we
+/// open a tiny page in %TEMP% that redirects the browser to the guide's file URL with the query.
 fn open_guide(hwnd: HWND) {
-    match guide_path() {
-        Some(path) => open(hwnd, &path),
-        None => notify(hwnd, tr().guide_missing_title, tr().guide_missing_body, true),
+    let Some(path) = guide_path() else {
+        notify(hwnd, &tr().guide_missing_title, &tr().guide_missing_body, true);
+        return;
+    };
+    let url = format!("{}?lang={}", file_url(&path), i18n::current().code);
+    let stub = std::env::temp_dir().join("glyphkey-guide.html");
+    let page = format!(
+        "<!doctype html><meta charset=\"utf-8\"><meta http-equiv=\"refresh\" content=\"0; url={url}\">\
+         <a href=\"{url}\">Glyphkey</a>"
+    );
+    match std::fs::write(&stub, page) {
+        Ok(()) => open(hwnd, &stub),
+        Err(_) => open(hwnd, &path), // the guide still opens, just in the browser's language
+    }
+}
+
+/// C:\Program Files\Glyphkey\tutorial.html → file:///C:/Program%20Files/Glyphkey/tutorial.html
+fn file_url(path: &Path) -> String {
+    let mut url = String::from("file:///");
+    for b in path.to_string_lossy().replace('\\', "/").bytes() {
+        if b.is_ascii_alphanumeric() || b"/:-._~".contains(&b) {
+            url.push(b as char);
+        } else {
+            url.push_str(&format!("%{b:02X}"));
+        }
+    }
+    url
+}
+
+const SETTINGS_KEY: &str = r"Software\Glyphkey";
+const LANGUAGE_VALUE: &str = "Language";
+
+/// The language picked in the menu (a locale code), or None to follow Windows.
+fn saved_language() -> Option<String> {
+    let (key, value) = (wide(SETTINGS_KEY), wide(LANGUAGE_VALUE));
+    let mut buf = [0u16; 32];
+    let mut size = (buf.len() * 2) as u32;
+    let status = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER, key.as_ptr(), value.as_ptr(), RRF_RT_REG_SZ,
+            null_mut(), buf.as_mut_ptr().cast(), &mut size,
+        )
+    };
+    if status != ERROR_SUCCESS {
+        return None;
+    }
+    let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+    Some(String::from_utf16_lossy(&buf[..len]))
+}
+
+fn save_language(code: Option<&str>) {
+    let (key, value) = (wide(SETTINGS_KEY), wide(LANGUAGE_VALUE));
+    unsafe {
+        match code {
+            Some(code) => {
+                let data = wide(code);
+                RegSetKeyValueW(
+                    HKEY_CURRENT_USER, key.as_ptr(), value.as_ptr(), REG_SZ,
+                    data.as_ptr().cast(), (data.len() * 2) as u32,
+                );
+            }
+            None => {
+                RegDeleteKeyValueW(HKEY_CURRENT_USER, key.as_ptr(), value.as_ptr());
+            }
+        }
     }
 }
 
@@ -439,24 +546,40 @@ fn show_menu(hwnd: HWND) {
     let Some(paused) = with_app(|a| a.paused) else { return };
     let autostart = autostart_enabled();
     let check = |on: bool| if on { MF_CHECKED } else { MF_UNCHECKED };
+    let locales = i18n::locales();
     let cmd = unsafe {
-        let menu = CreatePopupMenu();
-        let t = tr();
-        let items: [(MENU_ITEM_FLAGS, usize, &str); 9] = [
-            (MF_STRING | check(paused), CMD_PAUSE, t.pause),
-            (MF_STRING, CMD_EDIT, t.edit),
-            (MF_STRING, CMD_FOLDER, t.folder),
-            (MF_STRING, CMD_RELOAD, t.reload),
-            (MF_SEPARATOR, 0, ""),
-            (MF_STRING, CMD_GUIDE, t.guide),
-            (MF_STRING | check(autostart), CMD_AUTOSTART, t.autostart),
-            (MF_SEPARATOR, 0, ""),
-            (MF_STRING, CMD_QUIT, t.quit),
-        ];
-        for (flags, id, text) in items {
+        let add = |menu: HMENU, flags: MENU_ITEM_FLAGS, id: usize, text: &str| {
             let text = wide(text);
             AppendMenuW(menu, flags, id, text.as_ptr());
+        };
+        let t = tr();
+
+        // Language ▸ System default (English) / English / Українська / …
+        let languages = CreatePopupMenu();
+        let system_name = &locales[i18n::system_index()].strings.name;
+        add(languages, MF_STRING, CMD_LANG_SYSTEM, &format!("{} ({system_name})", t.system_default));
+        add(languages, MF_SEPARATOR, 0, "");
+        for (i, l) in locales.iter().enumerate() {
+            add(languages, MF_STRING, CMD_LANG_FIRST + i, &l.strings.name);
         }
+        let picked = i18n::preference().map_or(CMD_LANG_SYSTEM, |i| CMD_LANG_FIRST + i);
+        CheckMenuRadioItem(
+            languages, CMD_LANG_SYSTEM as u32, (CMD_LANG_FIRST + locales.len() - 1) as u32,
+            picked as u32, MF_BYCOMMAND,
+        );
+
+        let menu = CreatePopupMenu();
+        add(menu, MF_STRING | check(paused), CMD_PAUSE, &t.pause);
+        add(menu, MF_STRING, CMD_EDIT, &t.edit);
+        add(menu, MF_STRING, CMD_FOLDER, &t.folder);
+        add(menu, MF_STRING, CMD_RELOAD, &t.reload);
+        add(menu, MF_SEPARATOR, 0, "");
+        add(menu, MF_STRING, CMD_GUIDE, &t.guide);
+        add(menu, MF_POPUP, languages as usize, &t.language); // the menu now owns `languages`
+        add(menu, MF_STRING | check(autostart), CMD_AUTOSTART, &t.autostart);
+        add(menu, MF_SEPARATOR, 0, "");
+        add(menu, MF_STRING, CMD_QUIT, &t.quit);
+
         let mut pt = POINT { x: 0, y: 0 };
         GetCursorPos(&mut pt);
         SetForegroundWindow(hwnd); // so the menu closes when you click elsewhere
@@ -481,12 +604,23 @@ fn show_menu(hwnd: HWND) {
         CMD_GUIDE => open_guide(hwnd),
         CMD_AUTOSTART => {
             if let Err(e) = set_autostart(!autostart) {
-                notify(hwnd, tr().autostart_error, &e, true);
+                notify(hwnd, &tr().autostart_error, &e, true);
             }
         }
         CMD_QUIT => unsafe {
             DestroyWindow(hwnd);
         },
+        CMD_LANG_SYSTEM => {
+            i18n::set_preference(None);
+            save_language(None);
+            update_tray(NIM_MODIFY); // the tooltip is translated too
+        }
+        id if (CMD_LANG_FIRST..CMD_LANG_FIRST + locales.len()).contains(&id) => {
+            let code = locales[id - CMD_LANG_FIRST].code;
+            i18n::set_preference(Some(code));
+            save_language(Some(code));
+            update_tray(NIM_MODIFY);
+        }
         _ => {}
     }
 }
@@ -504,10 +638,22 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
             0
         }
         WM_ALREADY_RUNNING => {
-            notify(hwnd, tr().running_title, tr().running_body, false);
+            notify(hwnd, &tr().running_title, &tr().running_body, false);
+            0
+        }
+        WM_TIMER if wparam == TIMER_HOOK => {
+            install_hook();
+            0
+        }
+        // Key-ups made on the lock screen never reach the hook, so start clean on both sides of it.
+        WM_WTSSESSION_CHANGE if matches!(wparam as u32, WTS_SESSION_LOCK | WTS_SESSION_UNLOCK) => {
+            reset_keys();
             0
         }
         WM_DESTROY => {
+            // Never leave a remapped key (e.g. CapsLock → LCtrl) held down after we're gone.
+            reset_keys();
+            unsafe { WTSUnRegisterSessionNotification(hwnd) };
             update_tray(NIM_DELETE);
             unsafe { PostQuitMessage(0) };
             0
@@ -519,6 +665,35 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
         }
         _ => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
     }
+}
+
+fn send(inputs: &[INPUT]) {
+    if !inputs.is_empty() {
+        unsafe { SendInput(inputs.len() as u32, inputs.as_ptr(), size_of::<INPUT>() as i32) };
+    }
+}
+
+fn reset_keys() {
+    if let Some(inputs) = with_app(|a| a.reset_keys()) {
+        send(&inputs);
+    }
+}
+
+static HOOK: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
+
+/// Installs the keyboard hook, replacing the previous one. Windows silently removes a low-level
+/// hook that misses its timeout too often (a stalled PC), and never says so, so the timer calls
+/// this every minute: the new hook goes in before the old one comes out, so no key is missed.
+fn install_hook() -> bool {
+    let new = unsafe { SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard_hook), GetModuleHandleW(null()), 0) };
+    if new.is_null() {
+        return false;
+    }
+    let old = HOOK.swap(new, Relaxed);
+    if !old.is_null() {
+        unsafe { UnhookWindowsHookEx(old) };
+    }
+    true
 }
 
 // ---------------------------------------------------------------- main
@@ -571,23 +746,27 @@ fn run() {
             hwnd,
             binds: Vec::new(),
             held: [false; 8],
+            released: [false; 8],
             active: HashMap::new(),
             paused: false,
             config_path,
             config_mtime: None,
             icons: [load_icon(ICON_RUNNING), load_icon(ICON_PAUSED)],
+            key_down: system_key_down,
         };
         APP.with(|cell| *cell.borrow_mut() = Some(app));
+        i18n::set_preference(saved_language().as_deref());
         update_tray(NIM_ADD);
         reload(hwnd, false, false);
         if first_run {
-            notify(hwnd, tr().running_title, tr().welcome_body, false);
+            notify(hwnd, &tr().running_title, &tr().welcome_body, false);
             open_guide(hwnd);
         }
         SetTimer(hwnd, TIMER_RELOAD, 1000, None);
+        SetTimer(hwnd, TIMER_HOOK, 60_000, None);
+        WTSRegisterSessionNotification(hwnd, NOTIFY_FOR_THIS_SESSION);
 
-        let hook = SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard_hook), instance, 0);
-        if hook.is_null() {
+        if !install_hook() {
             message_box("Couldn't install the keyboard hook.");
             DestroyWindow(hwnd);
         }
@@ -597,6 +776,7 @@ fn run() {
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
+        let hook = HOOK.swap(null_mut(), Relaxed);
         if !hook.is_null() {
             UnhookWindowsHookEx(hook);
         }
@@ -624,10 +804,131 @@ fn main() {
                 unsafe { PostMessageW(running, WM_CLOSE, 0, 0) };
             }
         }
-        // Used by the MSI on uninstall; quiet, since nobody is looking.
+        // Used by the MSI on a real uninstall (not an upgrade); quiet, since nobody is looking.
         Some("--remove-autostart") => {
             let _ = set_autostart(false);
+            save_language(None);
         }
         Some(_) => message_box("Usage: glyphkey [--stop]"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+
+    // What Windows "thinks" is down, for App::key_down.
+    thread_local! {
+        static SYSTEM: Cell<[bool; 256]> = const { Cell::new([false; 256]) };
+    }
+
+    fn system(down: &[u16]) {
+        let mut state = [false; 256];
+        for &vk in down {
+            state[vk as usize] = true;
+        }
+        SYSTEM.with(|s| s.set(state));
+    }
+
+    fn app(config: &str) -> App {
+        App {
+            hwnd: null_mut(),
+            binds: config::parse(config).unwrap(),
+            held: [false; 8],
+            released: [false; 8],
+            active: HashMap::new(),
+            paused: false,
+            config_path: PathBuf::new(),
+            config_mtime: None,
+            icons: [null_mut(); 2],
+            key_down: |vk| SYSTEM.with(|s| s.get()[vk as usize]),
+        }
+    }
+
+    fn key(app: &mut App, vk: u16, down: bool) -> (bool, Vec<INPUT>) {
+        key_scan(app, vk, 0, down)
+    }
+
+    fn key_scan(app: &mut App, vk: u16, scan: u32, down: bool) -> (bool, Vec<INPUT>) {
+        let k = KBDLLHOOKSTRUCT { vkCode: vk as u32, scanCode: scan, flags: 0, time: 0, dwExtraInfo: 0 };
+        app.on_key(&k, down)
+    }
+
+    fn typed(inputs: &[INPUT]) -> String {
+        let units: Vec<u16> = inputs
+            .iter()
+            .map(|i| unsafe { i.Anonymous.ki })
+            .filter(|k| k.dwFlags == KEYEVENTF_UNICODE)
+            .map(|k| k.wScan)
+            .collect();
+        String::from_utf16(&units).unwrap()
+    }
+
+    fn presses_a_modifier(inputs: &[INPUT]) -> bool {
+        inputs.iter().map(|i| unsafe { i.Anonymous.ki }).any(|k| mod_index(k.wVk).is_some() && k.dwFlags & KEYEVENTF_KEYUP == 0)
+    }
+
+    const DASHES: &str = "[[bind]]\nkeys = \"RAlt+-\"\ntext = \"—\"\n[[bind]]\nkeys = \"RAlt+Shift+-\"\ntext = \"–\"\n";
+    const ALTGR_FAKE_CTRL_SCAN: u32 = 0x21D;
+
+    /// The v0.1.0 bug: with an AltGr layout, re-pressing modifiers left Left Ctrl stuck.
+    #[test]
+    fn altgr_shortcut_never_presses_a_modifier() {
+        let mut app = app(DASHES);
+        // Ukrainian (Enhanced): Right Alt arrives with a fake Left Ctrl.
+        key_scan(&mut app, VK_LCONTROL, ALTGR_FAKE_CTRL_SCAN, true);
+        key(&mut app, VK_RMENU, true);
+        key(&mut app, VK_LSHIFT, true);
+        system(&[VK_LCONTROL, VK_RMENU, VK_LSHIFT]);
+
+        let (swallowed, inputs) = key(&mut app, VK_OEM_MINUS, true);
+        assert!(swallowed);
+        assert_eq!(typed(&inputs), "–");
+        assert!(!presses_a_modifier(&inputs), "must only release modifiers, never press them");
+        for vk in [VK_LCONTROL, VK_RMENU, VK_LSHIFT] {
+            assert!(inputs.iter().map(|i| unsafe { i.Anonymous.ki }).any(|k| k.wVk == vk && k.dwFlags & KEYEVENTF_KEYUP != 0));
+        }
+        system(&[]); // what Windows sees after our key-ups
+        assert!(key(&mut app, VK_OEM_MINUS, false).0);
+
+        // Still holding RAlt+Shift: the same shortcut fires again.
+        let (swallowed, inputs) = key(&mut app, VK_OEM_MINUS, true);
+        assert!(swallowed);
+        assert_eq!(typed(&inputs), "–");
+        assert!(!presses_a_modifier(&inputs));
+        key(&mut app, VK_OEM_MINUS, false);
+
+        // Everything released: a plain '-' is just '-'.
+        key(&mut app, VK_LSHIFT, false);
+        key(&mut app, VK_RMENU, false);
+        key_scan(&mut app, VK_LCONTROL, ALTGR_FAKE_CTRL_SCAN, false);
+        let (swallowed, inputs) = key(&mut app, VK_OEM_MINUS, true);
+        assert!(!swallowed && inputs.is_empty());
+    }
+
+    /// Key-ups made on the lock screen never reach the hook; the lock reset must forget them.
+    #[test]
+    fn lock_reset_forgets_lost_key_ups() {
+        let mut app = app(DASHES);
+        key(&mut app, VK_RMENU, true);
+        system(&[VK_RMENU]);
+        assert_eq!(typed(&key(&mut app, VK_OEM_MINUS, true).1), "—");
+        system(&[]);
+        key(&mut app, VK_OEM_MINUS, false);
+        // Win+L now; Right Alt is released on the lock screen, so its key-up is lost.
+        assert!(app.reset_keys().is_empty()); // the WTS lock handler; no remaps to release here
+        assert!(!key(&mut app, VK_OEM_MINUS, true).0, "plain '-' must not type —");
+    }
+
+    #[test]
+    fn reset_releases_remapped_keys() {
+        let mut app = app("[[bind]]\nkeys = \"CapsLock\"\nkey = \"LCtrl\"\n");
+        let (swallowed, inputs) = key(&mut app, VK_CAPITAL, true);
+        assert!(swallowed && presses_a_modifier(&inputs));
+        let ups = app.reset_keys();
+        let k = unsafe { ups[0].Anonymous.ki };
+        assert_eq!((ups.len(), k.wVk, k.dwFlags & KEYEVENTF_KEYUP != 0), (1, VK_LCONTROL, true));
+        assert!(app.active.is_empty() && !app.held.contains(&true));
     }
 }

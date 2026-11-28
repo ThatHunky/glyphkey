@@ -1,0 +1,26 @@
+# Glyphkey: español. Same keys as en.toml (a test checks it).
+
+name = "Español"
+
+pause = "Pausar"
+edit = "Editar atajos…"
+folder = "Abrir carpeta de configuración"
+reload = "Recargar"
+guide = "Primeros pasos"
+language = "Idioma"
+system_default = "Predeterminado del sistema"
+autostart = "Iniciar con Windows"
+quit = "Salir"
+
+tip_count = "Glyphkey: {n} atajos"
+tip_paused = "Glyphkey: en pausa"
+
+reloaded_title = "Atajos recargados"
+reloaded_body = "Atajos activos: {n}"
+config_error_title = "Error en la configuración: se mantienen los atajos anteriores"
+running_title = "Glyphkey está en marcha"
+running_body = "Haz clic en el icono de la bandeja para ver las opciones."
+welcome_body = "Prueba Alt Der + - en cualquier campo de texto. Haz clic en el icono de la bandeja para ver las opciones."
+guide_missing_title = "No se encuentra la guía"
+guide_missing_body = "Falta tutorial.html junto a glyphkey.exe."
+autostart_error = "No se pudo cambiar el inicio automático"

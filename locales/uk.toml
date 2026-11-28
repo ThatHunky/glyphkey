@@ -1,0 +1,26 @@
+# Glyphkey: українська. Ключі ті самі, що в en.toml (це перевіряє тест).
+
+name = "Українська"
+
+pause = "Пауза"
+edit = "Редагувати комбінації…"
+folder = "Відкрити папку з конфігом"
+reload = "Перечитати"
+guide = "Як користуватись"
+language = "Мова"
+system_default = "Як у системі"
+autostart = "Запускати з Windows"
+quit = "Вийти"
+
+tip_count = "Glyphkey: комбінацій {n}"
+tip_paused = "Glyphkey: на паузі"
+
+reloaded_title = "Комбінації оновлено"
+reloaded_body = "Активних комбінацій: {n}"
+config_error_title = "Помилка в конфігу, лишив старі комбінації"
+running_title = "Glyphkey працює"
+running_body = "Клікни по іконці в треї, там усі налаштування"
+welcome_body = "Спробуй Right Alt + - в будь-якому тексті. Налаштування по кліку на іконку в треї"
+guide_missing_title = "Гайд не знайдено"
+guide_missing_body = "Поруч з glyphkey.exe нема tutorial.html"
+autostart_error = "Не вийшло змінити автозапуск"

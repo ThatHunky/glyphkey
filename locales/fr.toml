@@ -1,0 +1,26 @@
+# Glyphkey : français. Same keys as en.toml (a test checks it).
+
+name = "Français"
+
+pause = "Pause"
+edit = "Modifier les raccourcis…"
+folder = "Ouvrir le dossier de configuration"
+reload = "Recharger"
+guide = "Prise en main"
+language = "Langue"
+system_default = "Langue du système"
+autostart = "Lancer au démarrage de Windows"
+quit = "Quitter"
+
+tip_count = "Glyphkey : {n} raccourcis"
+tip_paused = "Glyphkey : en pause"
+
+reloaded_title = "Raccourcis rechargés"
+reloaded_body = "Raccourcis actifs : {n}"
+config_error_title = "Erreur de configuration : raccourcis précédents conservés"
+running_title = "Glyphkey est lancé"
+running_body = "Cliquez sur l’icône de la zone de notification pour les options."
+welcome_body = "Essayez Alt Gr + - dans n’importe quel champ de texte. Cliquez sur l’icône pour les options."
+guide_missing_title = "Guide introuvable"
+guide_missing_body = "tutorial.html est absent à côté de glyphkey.exe."
+autostart_error = "Impossible de modifier le lancement automatique"

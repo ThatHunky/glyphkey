@@ -1,0 +1,26 @@
+# Glyphkey: Deutsch. Same keys as en.toml (a test checks it).
+
+name = "Deutsch"
+
+pause = "Pause"
+edit = "Tastenkürzel bearbeiten…"
+folder = "Konfigurationsordner öffnen"
+reload = "Neu laden"
+guide = "Erste Schritte"
+language = "Sprache"
+system_default = "Systemstandard"
+autostart = "Mit Windows starten"
+quit = "Beenden"
+
+tip_count = "Glyphkey: {n} Kürzel"
+tip_paused = "Glyphkey: pausiert"
+
+reloaded_title = "Kürzel neu geladen"
+reloaded_body = "Aktive Kürzel: {n}"
+config_error_title = "Fehler in der Konfiguration: bisherige Kürzel bleiben aktiv"
+running_title = "Glyphkey läuft"
+running_body = "Klicke auf das Symbol im Infobereich für die Optionen."
+welcome_body = "Probiere Alt Gr + - in einem beliebigen Textfeld. Klicke auf das Symbol im Infobereich für die Optionen."
+guide_missing_title = "Anleitung nicht gefunden"
+guide_missing_body = "tutorial.html fehlt neben glyphkey.exe."
+autostart_error = "Autostart konnte nicht geändert werden"

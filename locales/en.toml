@@ -1,0 +1,28 @@
+# Glyphkey: English. Every locale file has exactly these keys (a test checks it).
+# Menu item names must match the `menu` list for this language in docs/tutorial.html.
+# {n} is replaced with a number.
+
+name = "English"            # shown in the language picker, written in this language
+
+pause = "Pause"
+edit = "Edit shortcuts…"
+folder = "Open config folder"
+reload = "Reload"
+guide = "Getting started"
+language = "Language"
+system_default = "System default"
+autostart = "Start with Windows"
+quit = "Quit"
+
+tip_count = "Glyphkey: {n} shortcuts"
+tip_paused = "Glyphkey: paused"
+
+reloaded_title = "Shortcuts reloaded"
+reloaded_body = "Shortcuts active: {n}"
+config_error_title = "Config error: kept the previous shortcuts"
+running_title = "Glyphkey is running"
+running_body = "Click the tray icon for options."
+welcome_body = "Try Right Alt + - in any text field. Click the tray icon for options."
+guide_missing_title = "Guide not found"
+guide_missing_body = "tutorial.html is missing next to glyphkey.exe."
+autostart_error = "Couldn't change autostart"

@@ -1,0 +1,26 @@
+# Glyphkey: português (Brasil). Same keys as en.toml (a test checks it).
+
+name = "Português"
+
+pause = "Pausar"
+edit = "Editar atalhos…"
+folder = "Abrir pasta de configuração"
+reload = "Recarregar"
+guide = "Primeiros passos"
+language = "Idioma"
+system_default = "Padrão do sistema"
+autostart = "Iniciar com o Windows"
+quit = "Sair"
+
+tip_count = "Glyphkey: {n} atalhos"
+tip_paused = "Glyphkey: pausado"
+
+reloaded_title = "Atalhos recarregados"
+reloaded_body = "Atalhos ativos: {n}"
+config_error_title = "Erro na configuração: os atalhos anteriores foram mantidos"
+running_title = "O Glyphkey está rodando"
+running_body = "Clique no ícone da bandeja para ver as opções."
+welcome_body = "Experimente Alt Dir + - em qualquer campo de texto. Clique no ícone da bandeja para ver as opções."
+guide_missing_title = "Guia não encontrado"
+guide_missing_body = "O arquivo tutorial.html não está ao lado do glyphkey.exe."
+autostart_error = "Não foi possível alterar a inicialização automática"
