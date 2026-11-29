@@ -11,9 +11,10 @@
 
 mod config;
 mod i18n;
+mod trace;
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::ptr::{null, null_mut};
 use std::ffi::c_void;
@@ -28,7 +29,9 @@ use windows_sys::Win32::System::Registry::*;
 use windows_sys::Win32::System::RemoteDesktop::{
     WTSRegisterSessionNotification, WTSUnRegisterSessionNotification, NOTIFY_FOR_THIS_SESSION,
 };
+use windows_sys::Win32::System::SystemInformation::GetTickCount;
 use windows_sys::Win32::System::Threading::CreateMutexW;
+use windows_sys::Win32::UI::Input::*;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
 use windows_sys::Win32::UI::Shell::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
@@ -48,6 +51,8 @@ const ICON_PAUSED: u16 = 2;
 
 const WM_TRAY: u32 = WM_APP + 1;
 const WM_ALREADY_RUNNING: u32 = WM_APP + 2;
+/// Posted by the hook when it has queued events to inject (see `flush_outbox`).
+const WM_FLUSH: u32 = WM_APP + 3;
 const TIMER_RELOAD: usize = 1;
 const TIMER_HOOK: usize = 2;
 
@@ -77,7 +82,24 @@ struct App {
     held: [bool; 8],
     /// Modifiers we released inside Windows while they're still physically held.
     released: [bool; 8],
+    /// When the hook last saw each modifier go up or down (event time), see `on_physical_key_up`.
+    mod_seen: [u32; 8],
     active: HashMap<u16, Held>,
+    /// When each `active` key went down (the hook's event time), see `on_physical_key_up`.
+    active_since: HashMap<u16, u32>,
+    /// Events the hook decided to inject. The hook never calls SendInput itself: SendInput only
+    /// returns once every hook in the chain has handled the injected events, so with a slow hook
+    /// next to ours (Rockstar's Social Club overlay) our hook would sit in SendInput past its
+    /// timeout, nest further hook calls inside it, and lose keys. The message loop sends these.
+    outbox: Vec<INPUT>,
+    /// The message loop is inside SendInput for an earlier batch.
+    flushing: bool,
+    /// Other apps' injected keys we re-sent with their own tag (vk, down), oldest first, so the
+    /// hook recognises them coming back instead of handling them twice.
+    replayed: VecDeque<(u32, bool)>,
+    /// Keys whose key-down is held back in `outbox` (bit per vk): their key-up must be held back
+    /// too, or the app would see it first and the key would stay down.
+    queued_down: [u64; 4],
     paused: bool,
     config_path: PathBuf,
     config_mtime: Option<SystemTime>,
@@ -175,19 +197,22 @@ impl App {
     /// up is always safe: the user's real key-ups later are no-ops. `released` remembers which
     /// ones are physically held but up in Windows, so the same shortcut still matches if pressed
     /// again while the modifiers stay held.
-    fn release_modifiers_then(&mut self, content: Vec<INPUT>) -> Vec<INPUT> {
-        let down: Vec<usize> = (0..MOD_VKS.len()).filter(|&i| (self.key_down)(MOD_VKS[i])).collect();
-        let mut out = Vec::new();
+    fn release_modifiers_then(&mut self, content: Vec<INPUT>) {
+        // While a batch is pending, a modifier press may still be sitting in it, not yet in
+        // Windows; count what we've seen pressed too. An extra key-up is harmless.
+        let pending = self.pending();
+        let down: Vec<usize> = (0..MOD_VKS.len())
+            .filter(|&i| (self.key_down)(MOD_VKS[i]) || (pending && self.held[i] && !self.released[i]))
+            .collect();
         // An Alt or Win released right after its own key-down would open a menu / Start.
         if down.iter().any(|&i| matches!(MOD_VKS[i], VK_LMENU | VK_RMENU | VK_LWIN | VK_RWIN)) {
-            tap(VK_MASK, &mut out);
+            tap(VK_MASK, &mut self.outbox);
         }
         for &i in &down {
-            out.push(key_event(MOD_VKS[i], false));
+            self.outbox.push(key_event(MOD_VKS[i], false));
             self.released[i] = true;
         }
-        out.extend(content);
-        out
+        self.outbox.extend(content);
     }
 
     /// A key remapped to a modifier (CapsLock → LCtrl) counts as that modifier for other binds.
@@ -205,6 +230,9 @@ impl App {
     fn reset_keys(&mut self) -> Vec<INPUT> {
         self.held = [false; 8];
         self.released = [false; 8];
+        self.active_since.clear();
+        self.replayed.clear();
+        self.queued_down = [0; 4];
         self.active
             .drain()
             .filter_map(|(_, h)| match h {
@@ -214,10 +242,11 @@ impl App {
             .collect()
     }
 
-    /// Decides what happens to one key event: (swallow it?, events to send instead).
-    fn on_key(&mut self, k: &KBDLLHOOKSTRUCT, down: bool) -> (bool, Vec<INPUT>) {
+    /// Decides what happens to one key event. Returns whether to swallow it; anything to send
+    /// instead is appended to `outbox`.
+    fn on_key(&mut self, k: &KBDLLHOOKSTRUCT, down: bool) -> bool {
         if k.dwExtraInfo == MARKER {
-            return (false, Vec::new());
+            return false;
         }
         let vk = k.vkCode as u16;
 
@@ -227,31 +256,38 @@ impl App {
             if !altgr_fake_ctrl {
                 self.held[i] = down;
                 self.released[i] = false;
+                self.mod_seen[i] = k.time;
             }
-            return (false, Vec::new());
+            return false;
         }
 
         if !down {
+            self.active_since.remove(&vk);
             return match self.active.remove(&vk) {
-                Some(Held::Swallow) => (true, Vec::new()),
+                Some(Held::Swallow) => true,
                 Some(Held::Remap(to)) => {
                     self.set_remapped_modifier(to, false);
-                    (true, vec![key_event(to, false)])
+                    self.outbox.push(key_event(to, false));
+                    true
                 }
-                None => (false, Vec::new()),
+                None => false,
             };
         }
 
         // Key-down (or auto-repeat).
         if let Some(Held::Remap(to)) = self.active.get(&vk) {
-            return (true, vec![key_event(*to, true)]);
+            self.outbox.push(key_event(*to, true));
+            return true;
         }
         // Key-ups on the lock screen / UAC desktop never reach the hook (e.g. Win after Win+L).
         // Forget any modifier Windows itself says is up, or every exact-match bind would stop working
-        // (except the ones we released on purpose, which are still physically held).
-        for (i, &m) in MOD_VKS.iter().enumerate() {
-            if self.held[i] && !self.released[i] && !(self.key_down)(m) {
-                self.held[i] = false;
+        // (except the ones we released on purpose, which are still physically held). Not while a
+        // batch is pending: a modifier press queued behind it isn't in Windows yet.
+        if !self.pending() {
+            for (i, &m) in MOD_VKS.iter().enumerate() {
+                if self.held[i] && !self.released[i] && !(self.key_down)(m) {
+                    self.held[i] = false;
+                }
             }
         }
         let held = self.held;
@@ -264,45 +300,200 @@ impl App {
         };
         let Some(bind) = bind else {
             // Keep swallowing a repeating key whose key-down we already swallowed.
-            return (self.active.contains_key(&vk), Vec::new());
+            return self.active.contains_key(&vk);
         };
         match &bind.action {
             Action::Key(to) => {
                 let to = *to;
                 self.active.insert(vk, Held::Remap(to));
+                self.active_since.insert(vk, k.time);
                 self.set_remapped_modifier(to, true);
-                (true, vec![key_event(to, true)])
+                self.outbox.push(key_event(to, true));
             }
             Action::Text { text, cursor } => {
                 let content = text_inputs(text, *cursor);
-                let inputs = self.release_modifiers_then(content);
+                self.release_modifiers_then(content);
                 self.active.insert(vk, Held::Swallow);
-                (true, inputs)
+                self.active_since.insert(vk, k.time);
             }
             Action::Combo(mods, key) => {
                 let content = combo_inputs(mods, *key);
-                let inputs = self.release_modifiers_then(content);
+                self.release_modifiers_then(content);
                 self.active.insert(vk, Held::Swallow);
-                (true, inputs)
+                self.active_since.insert(vk, k.time);
             }
         }
+        true
+    }
+
+    /// Events are queued or being sent, so Windows' key state lags behind what the hook has seen.
+    fn pending(&self) -> bool {
+        !self.outbox.is_empty() || self.flushing
+    }
+
+    /// The hook's entry point: `on_key`, plus keeping keys in order while injected events wait
+    /// to be sent. Returns (swallow?, post WM_FLUSH?).
+    ///
+    /// A key typed right after a shortcut must not reach the app before the shortcut's text, and
+    /// with a slow hook in the chain it easily would: keys queue up behind it while our batch
+    /// waits for the message loop. So while a batch is pending, keys that would pass through are
+    /// swallowed and queued behind it instead (re-sent as they were, tagged so we skip them).
+    /// Modifiers too, or Shift+A typed right after would reach the app as Shift down, Shift up,
+    /// A. (On AltGr layouts the fake Left Ctrl is replayed as well; if Windows adds its own again
+    /// for the replayed Right Alt, the extra press and release just pair up.) If the queue ever
+    /// backs up (the message loop stuck), keys pass through again rather than pile up.
+    fn hook_event(&mut self, k: &KBDLLHOOKSTRUCT, down: bool) -> (bool, bool) {
+        const MAX_HELD_BACK: usize = 128;
+        let foreign_injected = k.flags & LLKHF_INJECTED != 0 && k.dwExtraInfo != 0 && k.dwExtraInfo != MARKER;
+        if foreign_injected && self.replayed.front() == Some(&(k.vkCode, down)) {
+            self.replayed.pop_front(); // our re-send of another app's key, already handled
+            return (false, false);
+        }
+        let was_pending = self.pending();
+        let mut swallow = self.on_key(k, down);
+        let (word, bit) = ((k.vkCode as usize & 0xFF) / 64, 1u64 << (k.vkCode % 64));
+        let down_queued = self.queued_down[word] & bit != 0;
+        if !down {
+            self.queued_down[word] &= !bit;
+        }
+        let room = self.outbox.len() < MAX_HELD_BACK || (!down && down_queued);
+        if !swallow && was_pending && room && k.dwExtraInfo != MARKER {
+            if down {
+                self.queued_down[word] |= bit;
+            }
+            // Another app's injected key keeps its own tag (apps recognise their keys by it).
+            let tag = if foreign_injected && self.replayed.len() < MAX_HELD_BACK {
+                self.replayed.push_back((k.vkCode, down));
+                k.dwExtraInfo
+            } else {
+                MARKER
+            };
+            self.outbox.push(replay(k, down, tag));
+            swallow = true;
+        }
+        let post = !was_pending && !self.outbox.is_empty();
+        (swallow, post)
+    }
+
+    /// A key-up seen by Raw Input: physically released, and not swallowed by our hook.
+    ///
+    /// Our hook swallows the key-ups of the keys it handles, so if one still shows up here, the
+    /// hook never saw it: Windows timed it out or removed it while another app's hook was slow.
+    /// Without this the key would stay "active" (a remap's target stuck down, or the key
+    /// swallowed for good) until restart. Likewise a modifier we released on purpose is up in
+    /// Windows already, so GetAsyncKeyState can't tell when it's physically released; this can.
+    ///
+    /// `time` is when the key-up happened (the WM_INPUT message time). It can arrive late, after
+    /// the hook has already seen the key pressed again; an entry newer than it is left alone.
+    fn on_physical_key_up(&mut self, vk: u16, time: u32) {
+        if let Some(&since) = self.active_since.get(&vk) {
+            if (since.wrapping_sub(time) as i32) > 0 {
+                return;
+            }
+        }
+        if let Some(i) = mod_index(vk) {
+            // Older than the last event the hook saw for this modifier: the hook handled it.
+            let stale = (self.mod_seen[i].wrapping_sub(time) as i32) > 0;
+            if self.released[i] && !stale {
+                self.held[i] = false;
+                self.released[i] = false;
+            }
+        }
+        self.active_since.remove(&vk);
+        match self.active.remove(&vk) {
+            Some(Held::Remap(to)) => {
+                self.set_remapped_modifier(to, false);
+                self.outbox.push(key_event(to, false));
+            }
+            Some(Held::Swallow) | None => {}
+        }
+        trace::push(trace::Rec { what: b'r', at_us: trace::now_us(), vk: vk as u32, ..Default::default() });
     }
 }
 
+/// The same key event again, with `tag` as its dwExtraInfo (used to keep order behind a
+/// pending batch).
+fn replay(k: &KBDLLHOOKSTRUCT, down: bool, tag: usize) -> INPUT {
+    let vk = k.vkCode as u16;
+    let mut event = if vk == VK_PACKET {
+        let flags = if down { KEYEVENTF_UNICODE } else { KEYEVENTF_UNICODE | KEYEVENTF_KEYUP };
+        input(0, k.scanCode as u16, flags)
+    } else {
+        let mut flags = if down { 0 } else { KEYEVENTF_KEYUP };
+        if k.flags & LLKHF_EXTENDED != 0 {
+            flags |= KEYEVENTF_EXTENDEDKEY;
+        }
+        input(vk, (k.scanCode & 0xFF) as u16, flags)
+    };
+    event.Anonymous.ki.dwExtraInfo = tag;
+    event
+}
+
+/// Kept minimal: decide, queue, return. No SendInput, I/O or waiting here (see `App::outbox`).
 unsafe extern "system" fn keyboard_hook(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     if code == HC_ACTION as i32 {
+        let t0 = trace::now_us();
         let k = unsafe { &*(lparam as *const KBDLLHOOKSTRUCT) };
         let down = matches!(wparam as u32, WM_KEYDOWN | WM_SYSKEYDOWN);
-        if let Some((swallow, inputs)) = with_app(|app| app.on_key(k, down)) {
-            if !inputs.is_empty() {
-                unsafe { SendInput(inputs.len() as u32, inputs.as_ptr(), size_of::<INPUT>() as i32) };
+        let mut rec = trace::Rec {
+            what: b'k', at_us: t0, vk: k.vkCode, flags: k.flags, ours: k.dwExtraInfo == MARKER, down,
+            late_ms: unsafe { GetTickCount() }.wrapping_sub(k.time), ..Default::default()
+        };
+        if let Some((swallow, post, hwnd, queued)) = with_app(|app| {
+            let (swallow, post) = app.hook_event(k, down);
+            (swallow, post, app.hwnd, app.outbox.len())
+        }) {
+            rec.n = queued as u32;
+            if post {
+                unsafe { PostMessageW(hwnd, WM_FLUSH, 0, 0) };
             }
             if swallow {
+                rec.swallow = true;
+                rec.cb_us = (trace::now_us() - t0) as u32;
+                trace::push(rec);
                 return 1;
             }
         }
+        let t1 = trace::now_us();
+        let r = unsafe { CallNextHookEx(null_mut(), code, wparam, lparam) };
+        rec.cb_us = (t1 - t0) as u32;
+        rec.next_us = (trace::now_us() - t1) as u32;
+        trace::push(rec);
+        return r;
     }
     unsafe { CallNextHookEx(null_mut(), code, wparam, lparam) }
+}
+
+/// Sends what the hook queued, from the message loop. SendInput can take as long as the slowest
+/// hook in the chain; meanwhile our hook keeps running (nested inside it) and may queue more,
+/// which the loop sends before it clears `flushing`.
+fn flush_outbox() {
+    loop {
+        let Some(batch) = with_app(|a| {
+            let batch = std::mem::take(&mut a.outbox);
+            a.flushing = !batch.is_empty();
+            batch
+        }) else {
+            return;
+        };
+        if batch.is_empty() {
+            return;
+        }
+        let t0 = trace::now_us();
+        let sent = unsafe { SendInput(batch.len() as u32, batch.as_ptr(), size_of::<INPUT>() as i32) };
+        trace::push(trace::Rec {
+            what: b's', at_us: t0, vk: sent, n: batch.len() as u32,
+            cb_us: (trace::now_us() - t0) as u32, ..Default::default()
+        });
+        // Hand the (emptied) buffer back so the hook doesn't reallocate next time.
+        let mut batch = batch;
+        batch.clear();
+        with_app(|a| {
+            if a.outbox.is_empty() && a.outbox.capacity() < batch.capacity() {
+                std::mem::swap(&mut a.outbox, &mut batch);
+            }
+        });
+    }
 }
 
 // ---------------------------------------------------------------- tray
@@ -634,8 +825,22 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
             0
         }
         WM_TIMER if wparam == TIMER_RELOAD => {
+            flush_outbox(); // safety net, in case a WM_FLUSH was ever lost
+            trace::flush();
             reload(hwnd, true, true);
             0
+        }
+        WM_FLUSH => {
+            flush_outbox();
+            0
+        }
+        WM_INPUT => {
+            if let Some(vk) = raw_key_up(lparam as HRAWINPUT) {
+                let time = unsafe { GetMessageTime() } as u32;
+                with_app(|a| a.on_physical_key_up(vk, time));
+                flush_outbox();
+            }
+            unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
         }
         WM_ALREADY_RUNNING => {
             notify(hwnd, &tr().running_title, &tr().running_body, false);
@@ -674,9 +879,47 @@ fn send(inputs: &[INPUT]) {
 }
 
 fn reset_keys() {
+    flush_outbox();
     if let Some(inputs) = with_app(|a| a.reset_keys()) {
         send(&inputs);
     }
+}
+
+/// Also watch the keyboard through Raw Input (even while in the background), as a second opinion
+/// on key-ups the hook may have missed; see `App::on_physical_key_up`.
+fn register_raw_input(hwnd: HWND) {
+    let device = RAWINPUTDEVICE {
+        usUsagePage: 0x01, // generic desktop
+        usUsage: 0x06,     // keyboard
+        dwFlags: RIDEV_INPUTSINK,
+        hwndTarget: hwnd,
+    };
+    let ok = unsafe { RegisterRawInputDevices(&device, 1, size_of::<RAWINPUTDEVICE>() as u32) };
+    trace::push(trace::Rec { what: b'i', at_us: trace::now_us(), vk: 1, n: ok as u32, ..Default::default() });
+}
+
+/// The left/right-specific virtual key of a physical key-up, or None for key-downs, injected
+/// events (they have no device) and anything that isn't a keyboard.
+fn raw_key_up(handle: HRAWINPUT) -> Option<u16> {
+    let mut raw: RAWINPUT = unsafe { std::mem::zeroed() };
+    let mut size = size_of::<RAWINPUT>() as u32;
+    let got = unsafe {
+        GetRawInputData(handle, RID_INPUT, (&mut raw as *mut RAWINPUT).cast(), &mut size, size_of::<RAWINPUTHEADER>() as u32)
+    };
+    if got == u32::MAX || raw.header.dwType != RIM_TYPEKEYBOARD || raw.header.hDevice.is_null() {
+        return None;
+    }
+    let kb = unsafe { raw.data.keyboard };
+    if kb.Flags as u32 & RI_KEY_BREAK == 0 {
+        return None;
+    }
+    let right = kb.Flags as u32 & RI_KEY_E0 != 0;
+    Some(match kb.VKey {
+        VK_SHIFT => if kb.MakeCode == 0x36 { VK_RSHIFT } else { VK_LSHIFT },
+        VK_CONTROL => if right { VK_RCONTROL } else { VK_LCONTROL },
+        VK_MENU => if right { VK_RMENU } else { VK_LMENU },
+        vk => vk,
+    })
 }
 
 static HOOK: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
@@ -686,6 +929,7 @@ static HOOK: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
 /// this every minute: the new hook goes in before the old one comes out, so no key is missed.
 fn install_hook() -> bool {
     let new = unsafe { SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard_hook), GetModuleHandleW(null()), 0) };
+    trace::push(trace::Rec { what: b'i', at_us: trace::now_us(), n: !new.is_null() as u32, ..Default::default() });
     if new.is_null() {
         return false;
     }
@@ -747,7 +991,13 @@ fn run() {
             binds: Vec::new(),
             held: [false; 8],
             released: [false; 8],
+            mod_seen: [0; 8],
             active: HashMap::new(),
+            active_since: HashMap::new(),
+            outbox: Vec::with_capacity(256),
+            flushing: false,
+            replayed: VecDeque::new(),
+            queued_down: [0; 4],
             paused: false,
             config_path,
             config_mtime: None,
@@ -765,6 +1015,7 @@ fn run() {
         SetTimer(hwnd, TIMER_RELOAD, 1000, None);
         SetTimer(hwnd, TIMER_HOOK, 60_000, None);
         WTSRegisterSessionNotification(hwnd, NOTIFY_FOR_THIS_SESSION);
+        register_raw_input(hwnd);
 
         if !install_hook() {
             message_box("Couldn't install the keyboard hook.");
@@ -837,7 +1088,13 @@ mod tests {
             binds: config::parse(config).unwrap(),
             held: [false; 8],
             released: [false; 8],
+            mod_seen: [0; 8],
             active: HashMap::new(),
+            active_since: HashMap::new(),
+            outbox: Vec::with_capacity(256),
+            flushing: false,
+            replayed: VecDeque::new(),
+            queued_down: [0; 4],
             paused: false,
             config_path: PathBuf::new(),
             config_mtime: None,
@@ -852,7 +1109,8 @@ mod tests {
 
     fn key_scan(app: &mut App, vk: u16, scan: u32, down: bool) -> (bool, Vec<INPUT>) {
         let k = KBDLLHOOKSTRUCT { vkCode: vk as u32, scanCode: scan, flags: 0, time: 0, dwExtraInfo: 0 };
-        app.on_key(&k, down)
+        let swallow = app.on_key(&k, down);
+        (swallow, std::mem::take(&mut app.outbox))
     }
 
     fn typed(inputs: &[INPUT]) -> String {
@@ -930,5 +1188,203 @@ mod tests {
         let k = unsafe { ups[0].Anonymous.ki };
         assert_eq!((ups.len(), k.wVk, k.dwFlags & KEYEVENTF_KEYUP != 0), (1, VK_LCONTROL, true));
         assert!(app.active.is_empty() && !app.held.contains(&true));
+    }
+
+    fn ki(inputs: &[INPUT]) -> Vec<(u16, bool)> {
+        inputs.iter().map(|i| unsafe { i.Anonymous.ki }).map(|k| (k.wVk, k.dwFlags & KEYEVENTF_KEYUP == 0)).collect()
+    }
+
+    fn hook(app: &mut App, vk: u16, down: bool) -> (bool, bool) {
+        let k = KBDLLHOOKSTRUCT { vkCode: vk as u32, scanCode: 0, flags: 0, time: 0, dwExtraInfo: 0 };
+        app.hook_event(&k, down)
+    }
+
+    /// The hook only queues; the first queued event asks the message loop to flush, once.
+    #[test]
+    fn hook_queues_instead_of_sending() {
+        let mut app = app("[[bind]]\nkeys = \"CapsLock\"\nkey = \"LCtrl\"\n");
+        assert_eq!(hook(&mut app, VK_CAPITAL, true), (true, true));
+        assert_eq!(hook(&mut app, VK_CAPITAL, true), (true, false), "already pending: no second post");
+        assert_eq!(ki(&app.outbox), [(VK_LCONTROL, true), (VK_LCONTROL, true)]);
+        // Our own injected events pass through untouched, even while a batch is pending.
+        let ours = KBDLLHOOKSTRUCT { vkCode: VK_LCONTROL as u32, scanCode: 0, flags: 0, time: 0, dwExtraInfo: MARKER };
+        assert_eq!(app.hook_event(&ours, true), (false, false));
+    }
+
+    /// A plain key typed while a shortcut's text is still queued goes in behind it, not ahead.
+    #[test]
+    fn keys_typed_while_pending_keep_their_order() {
+        let mut app = app(DASHES);
+        key(&mut app, VK_RMENU, true);
+        system(&[VK_RMENU]);
+        assert_eq!(hook(&mut app, VK_OEM_MINUS, true), (true, true));
+        system(&[]);
+        assert!(hook(&mut app, VK_OEM_MINUS, false).0);
+        // Space while "—" hasn't been sent yet: swallowed and queued after it.
+        assert_eq!(hook(&mut app, VK_SPACE, true), (true, false));
+        assert_eq!(typed(&app.outbox), "—");
+        assert_eq!(ki(&app.outbox).last(), Some(&(VK_SPACE, true)));
+        assert_eq!(unsafe { app.outbox.last().unwrap().Anonymous.ki.dwExtraInfo }, MARKER);
+        // Modifiers too, so Shift+A after it stays Shift+A.
+        assert_eq!(hook(&mut app, VK_LSHIFT, true), (true, false));
+        assert_eq!(ki(&app.outbox).last(), Some(&(VK_LSHIFT, true)));
+        // Once sent, keys pass straight through again.
+        app.outbox.clear();
+        assert_eq!(hook(&mut app, VK_SPACE, false), (false, false));
+        assert!(app.outbox.is_empty());
+    }
+
+    /// A shortcut fired while an earlier batch is still queued: a modifier pressed in between is
+    /// queued too (not in Windows yet), so it must still count as held and be released.
+    #[test]
+    fn shortcut_right_after_a_shortcut_sees_queued_modifiers() {
+        let mut app = app(DASHES);
+        hook(&mut app, VK_RMENU, true);
+        system(&[VK_RMENU]);
+        hook(&mut app, VK_OEM_MINUS, true); // "—" queued, RAlt released in the batch
+        hook(&mut app, VK_OEM_MINUS, false);
+        hook(&mut app, VK_RMENU, false); // queued behind
+        system(&[]);
+        hook(&mut app, VK_RMENU, true); // pressed again; queued, so Windows still says up
+        let before = app.outbox.len();
+        assert!(hook(&mut app, VK_OEM_MINUS, true).0, "RAlt+- must still match");
+        let added = &app.outbox[before..];
+        assert_eq!(typed(added), "—");
+        assert!(ki(added).contains(&(VK_RMENU, false)), "the queued RAlt must be released first");
+    }
+
+    /// A late Raw Input key-up of a modifier, from before the hook saw it pressed again, must not
+    /// clear the new press.
+    #[test]
+    fn late_physical_modifier_up_does_not_clear_a_new_press() {
+        let mut app = app(DASHES);
+        let ev = |vk: u16, time: u32| KBDLLHOOKSTRUCT { vkCode: vk as u32, scanCode: 0, flags: 0, time, dwExtraInfo: 0 };
+        app.on_key(&ev(VK_RMENU, 1000), true);
+        system(&[VK_RMENU]);
+        app.on_key(&ev(VK_OEM_MINUS, 1010), true); // "—", RAlt released in Windows
+        system(&[]);
+        app.on_key(&ev(VK_OEM_MINUS, 1020), false);
+        app.on_key(&ev(VK_RMENU, 1100), false); // released...
+        app.on_key(&ev(VK_RMENU, 1200), true); // ...and pressed again
+        system(&[VK_RMENU]);
+        app.on_key(&ev(VK_OEM_MINUS, 1210), true);
+        system(&[]);
+        app.on_key(&ev(VK_OEM_MINUS, 1220), false);
+        app.outbox.clear();
+        app.on_physical_key_up(VK_RMENU, 1100); // WM_INPUT for the first release, handled late
+        app.on_key(&ev(VK_OEM_MINUS, 1300), true);
+        assert_eq!(typed(&app.outbox), "—", "RAlt is still held");
+    }
+
+    /// Another app's injected key, held back behind a batch, keeps its own tag and isn't
+    /// handled a second time when it comes back.
+    #[test]
+    fn held_back_foreign_keys_keep_their_tag() {
+        let mut app = app(DASHES);
+        hook(&mut app, VK_RMENU, true);
+        system(&[VK_RMENU]);
+        hook(&mut app, VK_OEM_MINUS, true);
+        system(&[]);
+        let theirs = KBDLLHOOKSTRUCT { vkCode: VK_SPACE as u32, scanCode: 0x39, flags: LLKHF_INJECTED, time: 0, dwExtraInfo: 0xA11 };
+        assert_eq!(app.hook_event(&theirs, true), (true, false));
+        assert_eq!(unsafe { app.outbox.last().unwrap().Anonymous.ki.dwExtraInfo }, 0xA11);
+        app.outbox.clear();
+        // The re-sent copy comes back through the hook: passed on untouched.
+        assert_eq!(app.hook_event(&theirs, true), (false, false));
+        assert!(app.replayed.is_empty());
+    }
+
+    /// With the queue full, a key whose key-down is still queued keeps its key-up queued too.
+    #[test]
+    fn full_queue_never_splits_a_key_press() {
+        let mut app = app(DASHES);
+        hook(&mut app, VK_RMENU, true);
+        system(&[VK_RMENU]);
+        hook(&mut app, VK_OEM_MINUS, true);
+        system(&[]);
+        assert!(hook(&mut app, VK_W, true).0, "W down held back");
+        while app.outbox.len() < 200 {
+            app.outbox.push(key_event(VK_F24, true));
+        }
+        assert!(hook(&mut app, VK_A, true) == (false, false), "full: new keys pass through");
+        assert!(hook(&mut app, VK_W, false).0, "W up must follow its queued down");
+        assert_eq!(ki(&app.outbox).last(), Some(&(VK_W, false)));
+    }
+
+    /// Raw Input's copy of an earlier key-up arrives after the key was pressed again: ignore it.
+    #[test]
+    fn late_physical_key_up_does_not_release_a_new_press() {
+        let mut app = app("[[bind]]\nkeys = \"CapsLock\"\nkey = \"LCtrl\"\n");
+        let k = KBDLLHOOKSTRUCT { vkCode: VK_CAPITAL as u32, scanCode: 0, flags: 0, time: 5000, dwExtraInfo: 0 };
+        app.on_key(&k, true);
+        app.outbox.clear();
+        app.on_physical_key_up(VK_CAPITAL, 4990); // an up from before this press
+        assert!(app.outbox.is_empty() && app.active.contains_key(&VK_CAPITAL));
+        app.on_physical_key_up(VK_CAPITAL, 5200); // this press's own (missed) up
+        assert_eq!(ki(&app.outbox), [(VK_LCONTROL, false)]);
+    }
+
+    /// The hook missed a remapped key's key-up (timed out by Windows): Raw Input still sees it,
+    /// and the target key must be released rather than stay stuck down.
+    #[test]
+    fn missed_key_up_of_a_remap_is_recovered() {
+        let mut app = app("[[bind]]\nkeys = \"CapsLock\"\nkey = \"LCtrl\"\n");
+        key(&mut app, VK_CAPITAL, true);
+        // (CapsLock's key-up never reaches the hook.)
+        app.on_physical_key_up(VK_CAPITAL, 0);
+        assert_eq!(ki(&std::mem::take(&mut app.outbox)), [(VK_LCONTROL, false)]);
+        assert!(app.active.is_empty() && !app.held.contains(&true));
+        // CapsLock works normally again.
+        let (swallowed, inputs) = key(&mut app, VK_CAPITAL, true);
+        assert!(swallowed && ki(&inputs) == [(VK_LCONTROL, true)]);
+    }
+
+    /// A text shortcut's key-up got lost: the next plain press of that key must not be eaten.
+    #[test]
+    fn missed_key_up_of_a_text_shortcut_is_recovered() {
+        let mut app = app(DASHES);
+        key(&mut app, VK_RMENU, true);
+        system(&[VK_RMENU]);
+        key(&mut app, VK_OEM_MINUS, true);
+        system(&[]);
+        key(&mut app, VK_RMENU, false);
+        // Without recovery, '-' stays "active" and every later plain '-' is swallowed.
+        app.on_physical_key_up(VK_OEM_MINUS, 0);
+        let (swallowed, inputs) = key(&mut app, VK_OEM_MINUS, true);
+        assert!(!swallowed && inputs.is_empty());
+    }
+
+    /// A modifier we released inside Windows lost its real key-up: it must stop counting as held,
+    /// or "RAlt+-" keeps firing on a plain '-' until restart.
+    #[test]
+    fn missed_key_up_of_a_released_modifier_is_recovered() {
+        let mut app = app(DASHES);
+        key(&mut app, VK_RMENU, true);
+        system(&[VK_RMENU]);
+        assert_eq!(typed(&key(&mut app, VK_OEM_MINUS, true).1), "—");
+        system(&[]); // we released RAlt in Windows
+        key(&mut app, VK_OEM_MINUS, false);
+        // (RAlt's key-up never reaches the hook.)
+        app.on_physical_key_up(VK_RMENU, 0);
+        let (swallowed, inputs) = key(&mut app, VK_OEM_MINUS, true);
+        assert!(!swallowed && inputs.is_empty(), "plain '-' must not type —");
+    }
+
+    /// Raw Input also reports key-ups the hook did see (and passed on); those change nothing.
+    #[test]
+    fn physical_key_up_the_hook_saw_is_harmless() {
+        let mut app = app(DASHES);
+        key(&mut app, VK_RMENU, true);
+        system(&[VK_RMENU]);
+        key(&mut app, VK_OEM_MINUS, true);
+        system(&[]);
+        key(&mut app, VK_OEM_MINUS, false);
+        // RAlt still physically held (released only in Windows); a different key's raw up:
+        app.on_physical_key_up(VK_SPACE, 0);
+        assert_eq!(typed(&key(&mut app, VK_OEM_MINUS, true).1), "—", "still held: fires again");
+        key(&mut app, VK_OEM_MINUS, false);
+        key(&mut app, VK_RMENU, false);
+        app.on_physical_key_up(VK_RMENU, 0); // the raw copy of the up the hook already handled
+        assert!(app.outbox.is_empty() && !app.held.contains(&true));
     }
 }
