@@ -20,7 +20,9 @@
     <!-- Installing a newer version replaces the old one; installing an older one is refused. -->
     <!-- Same-version upgrades too: every build has a new ProductCode, so a rebuilt 0.1.1 over
          0.1.1 would otherwise install side by side. -->
-    <MajorUpgrade DowngradeErrorMessage="!(loc.Downgrade)" AllowSameVersionUpgrades="yes" />
+    <!-- Any language too: the installed copy carries the language it was installed in (e.g. 1058),
+         and without IgnoreLanguage an English-based upgrade skips it and both stay installed. -->
+    <MajorUpgrade DowngradeErrorMessage="!(loc.Downgrade)" AllowSameVersionUpgrades="yes" IgnoreLanguage="yes" />
     <MediaTemplate EmbedCab="yes" />
 
     <Icon Id="glyphkey.ico" SourceFile="$(ProjectDir)assets\glyphkey.ico" />
